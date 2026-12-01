@@ -1,0 +1,20 @@
+newmtl papel_periodico
+Kd 0.88 0.87 0.82
+Ks 0.05 0.05 0.05
+newmtl pelo_claro
+Kd 0.82 0.65 0.45
+Ks 0.05 0.05 0.05
+newmtl pelo_rata
+Kd 0.72 0.45 0.22
+Ks 0.05 0.05 0.05
+newmtl piel_rosa
+Kd 0.90 0.62 0.58
+Ks 0.1 0.1 0.1
+newmtl ojo_negro
+Kd 0.02 0.02 0.02
+Ks 0.8 0.8 0.8
+Ns 200
+newmtl boca_roja
+Kd 0.45 0.08 0.1
+newmtl bigote
+Kd 0.9 0.9 0.9

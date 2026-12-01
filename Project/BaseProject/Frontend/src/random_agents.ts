@@ -2,7 +2,7 @@
  * Drawing multiple objects to represent the agents from the Python server
  * Using the custom Object3D class.
  *
- * The scene shows colored cubes.
+ * The scene shows a rat on a paper boat for each agent, and cubes for the obstacles.
  *
  * Requires running the server from the TC2008B repo:
  * TC2008B/BaseProject/Backend/agents_server.py
@@ -22,6 +22,7 @@ import { randomColor } from '../libs/color.ts';
 import { Object3DProgram } from '../libs/object3d_multi_shader.ts';
 import { Camera3D } from '../libs/camera3d.ts';
 import { cubeFaceColors } from '../libs/shapes.ts';
+import { loadObj } from '../libs/obj_loader.ts';
 
 // Functions and arrays for the communication with the API
 import { agents, obstacles, initAgentsModel,
@@ -71,11 +72,28 @@ class APIConnectionScene extends Scene {
         this.object = this.addObject('cube', 'color', cubeFaceColors(0.5), randomColor());
     }
 
-    prepareObject(object: Object3DProgram, viewProjectionMatrix: Mat4): void {
+    // Add the 3D model (rat on a paper boat) that represents the moving agents.
+    // The copies of the agents will be made from this object.
+    addAgentModel(arrays: twgl.Arrays): void {
+        const model = this.addObject('rat', 'color', arrays, randomColor());
+        // The model is about 3.5 units long, scale it to fit in one grid cell
+        model.transforms.s = { x: 0.28, y: 0.28, z: 0.28 };
+    }
+
+    // meshName: the name of the geometry to draw for this object
+    // yOffset: vertical shift, because the rat model starts at y = 0
+    // while the cube is centered at its position
+    prepareObject(
+        object: Object3DProgram,
+        viewProjectionMatrix: Mat4,
+        meshName: string = 'cube',
+        yOffset: number = 0
+    ): void {
         // Get the WebGL context and program info
 
         // Prepare the vector for translation and scale
         const v3_tra: Vec3 = object.posArray;
+        v3_tra[1] += yOffset;
         const v3_sca: Vec3 = object.scaArray;
 
         // Create the individual transform matrices
@@ -110,7 +128,7 @@ class APIConnectionScene extends Scene {
             u_shininess: object.shininess,
         }
 
-        this.drawObject('cube', uniforms);
+        this.drawObject(meshName, uniforms);
     }
 
     // Function to do the actual display of the scene
@@ -145,7 +163,7 @@ class APIConnectionScene extends Scene {
         // Update the scene after the elapsed duration
         if (this.elapsed >= this.settings.updateDelay) {
             this.elapsed = 0;
-            await update(this, 'cube');
+            await update(this, 'rat');
         } else {
             this.elapsed += deltaTime;
         }
@@ -168,7 +186,7 @@ class APIConnectionScene extends Scene {
         deltaTime: number
     ): void {
         for (const object of agents) {
-                this.prepareObject(object, viewProjectionMatrix);
+                this.prepareObject(object, viewProjectionMatrix, 'rat', -0.5);
         }
 
     }
@@ -202,8 +220,11 @@ async function main(): Promise<number> {
     // Initialize the agents model
     await initAgentsModel();
 
+    // Load the model for the agents (rat on a paper boat)
+    scene.addAgentModel(await loadObj('/models/rata_barco.obj', '/models/rata_barco.mtl'));
+
     // Get the agents and obstacles
-    await getAgents(scene, 'cube');
+    await getAgents(scene, 'rat');
     await getObstacles(scene, 'cube');
 
     scene.setupUI();
