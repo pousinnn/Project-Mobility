@@ -95,8 +95,17 @@ export async function getAgents(
                     // Check if the agent exists in the agents array
                     if(current_agent != undefined){
                         // Update the agent's position
-                        current_agent.oldPosArray = current_agent.posArray;
+                        const oldPos = current_agent.posArray;
+                        current_agent.oldPosArray = oldPos;
                         current_agent.setPosition(agent.x, agent.y, agent.z);
+
+                        // Turn the agent towards the direction it moved
+                        // (the model looks towards +X when the rotation is 0)
+                        const dx = agent.x - oldPos[0];
+                        const dz = agent.z - oldPos[2];
+                        if (dx != 0 || dz != 0) {
+                            current_agent.transforms.rr.y = Math.atan2(-dz, dx);
+                        }
                     }
 
                     //console.log("OLD: ", current_agent.oldPosArray,
