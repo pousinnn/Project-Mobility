@@ -8,6 +8,7 @@
 
 'use strict';
 
+import type { Arrays } from 'twgl-base.js';
 import { randomColor } from '../libs/color.ts';
 import { Object3DProgram } from './object3d_multi_shader';
 import { Scene } from '../libs/scene_multi_shader.js';
@@ -120,16 +121,28 @@ export async function getAgents(
     }
 }
 
+// Choose which building model (and which rotation) goes in each cell.
+// It depends only on the coordinates, so the same cell always gets the
+// same building.
+function pickBuilding(x: number, z: number, count: number) {
+    const h = (Math.imul(x, 73856093) ^ Math.imul(z, 19349663)) >>> 0;
+    return { index: h % count, quarterTurns: (h >>> 8) % 4 };
+}
+
 /*
- * Retrieves the current positions of all obstacles from the agent server.
+ * Retrieves the positions of the static objects from the agent server
+ * (obstacles by default) and places a building in each one.
+ * The building models are the ones in 'names', picked by cell.
+ * The endpoint can also be 'getDestinations' for the traffic server.
  */
 export async function getObstacles(
     scene: Scene,
-    name: string,
+    names: string[],
+    endpoint: string = "getObstacles",
 ) {
     try {
-        // Send a GET request to the agent server to retrieve the obstacle positions
-        let response = await fetch(agent_server_uri + "getObstacles");
+        // Send a GET request to the agent server to retrieve the positions
+        let response = await fetch(agent_server_uri + endpoint);
 
         // Check if the response was successful
         if (response.ok) {
@@ -138,9 +151,13 @@ export async function getObstacles(
 
             // Create new obstacles and add them to the obstacles array
             for (const obstacle of result.positions) {
-                const newObstacle = scene.duplicateObject(name + obstacle.id, name, randomColor());
+                const { index, quarterTurns } = pickBuilding(obstacle.x, obstacle.z, names.length);
+                const newObstacle = scene.duplicateObject(
+                    `${endpoint}_${obstacle.id}`, names[index], randomColor());
                 newObstacle.id = obstacle.id;
+                newObstacle.meshName = names[index];
                 newObstacle.setPosition(obstacle.x, obstacle.y, obstacle.z);
+                newObstacle.transforms.rr.y = quarterTurns * Math.PI / 2;
                 obstacles.push(newObstacle);
             }
             // Log the obstacles array
@@ -151,6 +168,68 @@ export async function getObstacles(
         // Log any errors that occur during the request
         console.log(error);
     }
+}
+
+/*
+ * Builds the floor of the map as a single mesh:
+ * - the roads (and the cells with traffic lights) are the river
+ * - the cells with buildings get a floor of dirt
+ * Returns null if the server did not give any cells.
+ */
+export async function getTerrain(): Promise<Arrays | null> {
+    // Height of the floor under the buildings, and of the water surface.
+    // The agents and the buildings stand on y = 0.5
+    const GROUND_Y = 0.5;
+    const WATER_Y = 0.56;
+
+    const position: number[] = [];
+    const normal: number[] = [];
+    const color: number[] = [];
+
+    // Add a flat square, 1 x 1, centered in (x, z)
+    function addTile(x: number, z: number, y: number, c: [number, number, number]) {
+        const corners = [
+            [x - 0.5, z - 0.5], [x - 0.5, z + 0.5],
+            [x + 0.5, z + 0.5], [x + 0.5, z - 0.5],
+        ];
+        for (const k of [0, 1, 2, 0, 2, 3]) {
+            position.push(corners[k][0], y, corners[k][1]);
+            normal.push(0, 1, 0);
+            color.push(c[0], c[1], c[2], 1);
+        }
+    }
+
+    // Ask for the cells of one type. Servers without that endpoint are ignored.
+    async function cellsOf(endpoint: string): Promise<{ x: number, z: number }[]> {
+        try {
+            const response = await fetch(agent_server_uri + endpoint);
+            if (!response.ok) return [];
+            return (await response.json()).positions ?? [];
+        } catch (error) {
+            console.log(error);
+            return [];
+        }
+    }
+
+    for (const endpoint of ["getObstacles", "getDestinations"]) {
+        for (const cell of await cellsOf(endpoint)) {
+            addTile(cell.x, cell.z, GROUND_Y, [0.30, 0.26, 0.22]);
+        }
+    }
+    for (const endpoint of ["getRoads", "getTrafficLights"]) {
+        for (const cell of await cellsOf(endpoint)) {
+            // Two similar tones, in a checkerboard, so the water is not flat
+            const light = (cell.x + cell.z) % 2 == 0;
+            addTile(cell.x, cell.z, WATER_Y, light ? [0.16, 0.40, 0.44] : [0.19, 0.45, 0.49]);
+        }
+    }
+
+    if (position.length == 0) return null;
+    return {
+        a_position: { numComponents: 3, data: position },
+        a_normal: { numComponents: 3, data: normal },
+        a_color: { numComponents: 4, data: color },
+    };
 }
 
 /*

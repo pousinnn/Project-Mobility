@@ -2,7 +2,9 @@
  * Drawing multiple objects to represent the agents from the Python server
  * Using the custom Object3D class.
  *
- * The scene shows a rat on a paper boat for each agent, and cubes for the obstacles.
+ * The scene shows a ruined city flooded by a river: a rat on a paper boat for
+ * each agent, one of 5 ruined building models for each obstacle, and water
+ * on the roads.
  *
  * Requires running the server from the TC2008B repo:
  * TC2008B/BaseProject/Backend/agents_server.py
@@ -26,7 +28,7 @@ import { loadObj } from '../libs/obj_loader.ts';
 
 // Functions and arrays for the communication with the API
 import { agents, obstacles, initAgentsModel,
-         update, getAgents, getObstacles } from '../libs/api_connection.js';
+         update, getAgents, getObstacles, getTerrain } from '../libs/api_connection.js';
 
 // Define the shader code, using GLSL 3.00
 import vsColorGLSL from '../assets/shaders/vs_color.glsl?raw';
@@ -49,6 +51,8 @@ class APIConnectionScene extends Scene {
     camera: Camera3D;
     object: Object3DProgram;
     elapsed: number = 0;
+    // The floor of the map: the river and the ground under the buildings
+    terrain: Object3DProgram | null = null;
 
     constructor(gl: WebGL2RenderingContext) {
         super(gl, {
@@ -78,6 +82,20 @@ class APIConnectionScene extends Scene {
         const model = this.addObject('rat', 'color', arrays, randomColor());
         // The model is about 3.5 units long, scale it to fit in one grid cell
         model.transforms.s = { x: 0.28, y: 0.28, z: 0.28 };
+    }
+
+    // Add the floor of the map, built from the cells sent by the server
+    addTerrain(arrays: twgl.Arrays): void {
+        this.terrain = this.addObject('terrain', 'color', arrays, randomColor());
+    }
+
+    // Add the building models. The obstacles will be copies of these.
+    addBuildingModels(models: twgl.Arrays[]): string[] {
+        return models.map((arrays, i) => {
+            const name = 'building' + i;
+            this.addObject(name, 'color', arrays, randomColor());
+            return name;
+        });
     }
 
     // meshName: the name of the geometry to draw for this object
@@ -136,7 +154,7 @@ class APIConnectionScene extends Scene {
         const { gl } = this;
 
         // Clear the canvas
-        gl.clearColor(0, 0, 0, 1);
+        gl.clearColor(0.10, 0.13, 0.14, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
         // Tell webgl to cull faces
@@ -157,6 +175,9 @@ class APIConnectionScene extends Scene {
         this.camera.checkKeys();
         const viewProjectionMatrix = this.camera.setupViewProjection(gl);
 
+        if (this.terrain) {
+            this.prepareObject(this.terrain, viewProjectionMatrix, 'terrain');
+        }
         this.renderObstacles(viewProjectionMatrix, deltaTime);
         this.renderAgents(viewProjectionMatrix, deltaTime);
 
@@ -176,7 +197,7 @@ class APIConnectionScene extends Scene {
         deltaTime: number
     ): void {
         for (const object of obstacles) {
-                this.prepareObject(object, viewProjectionMatrix);
+                this.prepareObject(object, viewProjectionMatrix, object.meshName, -0.5);
         }
 
     }
@@ -223,9 +244,23 @@ async function main(): Promise<number> {
     // Load the model for the agents (rat on a paper boat)
     scene.addAgentModel(await loadObj('/models/rata_barco.obj', '/models/rata_barco.mtl'));
 
+    // Load the 5 building models, to use as the obstacles of the map
+    const buildingFiles = [1, 2, 3, 4, 5].map((i) =>
+        loadObj(`/models/edificio${i}.obj`, '/models/edificios.mtl'));
+    const buildingNames = scene.addBuildingModels(await Promise.all(buildingFiles));
+
+    // Floor of the map: the roads are the river
+    const terrainArrays = await getTerrain();
+    if (terrainArrays) {
+        scene.addTerrain(terrainArrays);
+    }
+
     // Get the agents and obstacles
     await getAgents(scene, 'rat');
-    await getObstacles(scene, 'cube');
+    await getObstacles(scene, buildingNames);
+    // Only the traffic server has destinations (they are also buildings).
+    // With the random agents server this request just gets ignored.
+    await getObstacles(scene, buildingNames, 'getDestinations');
 
     scene.setupUI();
     scene.draw(0);
