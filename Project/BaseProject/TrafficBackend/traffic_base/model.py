@@ -189,17 +189,27 @@ class CityModel(Model):
 
     def find_path(self, source, target, avoid=()):
         """
-        Shortest route for a car as a list of coordinates (source included),
-        or None. Cells in avoid are not used.
+        Cheapest route for a car (A*) as a list of coordinates (source
+        included), or None. Cells in avoid are not used.
         """
         graph = self.graph
         blocked = set(avoid) - {source, target}
         if blocked:
             graph = nx.restricted_view(graph, blocked, [])
         try:
-            return nx.shortest_path(graph, source, target, weight="weight")
+            return nx.astar_path(
+                graph, source, target, heuristic=self._distance, weight="weight"
+            )
         except (nx.NetworkXNoPath, nx.NodeNotFound):
             return None
+
+    @staticmethod
+    def _distance(a, b):
+        """
+        A* heuristic: Chebyshev distance. It never overestimates the cost,
+        since every move changes a coordinate by at most 1 and costs at least 1.
+        """
+        return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
     def find_walk_path(self, source, target):
         """Shortest walk for a pedestrian as a list of coordinates, or None."""
