@@ -60,6 +60,8 @@ export class Object3DProgram {
     readonly template: GeometryTemplate;
     // Previous position, used to animate using interpolation
     id: string = 'none';
+    // Name of the geometry used to draw this object
+    meshName: string = 'cube';
     oldPosArray: V3 = V3.create(0, 0, 0);
 
     constructor(
@@ -114,6 +116,7 @@ export class Object3DProgram {
         const copy = Object.create(Object3DProgram.prototype) as Object3DProgram;
         (copy as { template: GeometryTemplate }).template = this.template;
         copy.color = color;
+        copy.meshName = this.meshName;
         copy.transforms = cloneTransforms(this.transforms);
         return copy;
     }
