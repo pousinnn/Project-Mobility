@@ -30,7 +30,7 @@ import { loadSkyboxObj, loadTexture } from '../libs/skybox_loader.ts';
 // Functions and arrays for the communication with the API
 import { agents, obstacles, initAgentsModel,
          update, getAgents, getObstacles, getTerrain,
-         trafficLights, getTrafficLights, lastAgentsUpdate } from '../libs/api_connection.js';
+         trafficLights, getTrafficLights, lastAgentsUpdate, simulationRunning } from '../libs/api_connection.js';
 
 // Define the shader code, using GLSL 3.00
 import vsColorGLSL from '../assets/shaders/vs_color.glsl?raw';
@@ -144,6 +144,19 @@ class APIConnectionScene extends Scene {
 
         gl.depthMask(true);
         gl.enable(gl.CULL_FACE);
+    }
+
+    // Tell the user that the simulation is over
+    showStopMessage(): void {
+        const banner = document.createElement('div');
+        banner.textContent = 'Simulation stopped: no more cars can be added';
+        Object.assign(banner.style, {
+            position: 'fixed', top: '12px', left: '50%',
+            transform: 'translateX(-50%)', padding: '8px 16px',
+            background: 'rgba(0, 0, 0, 0.7)', color: '#fff',
+            fontFamily: 'sans-serif', borderRadius: '6px',
+        });
+        document.body.appendChild(banner);
     }
 
     // Set the texture of the water. The terrain has UVs, and only the
@@ -275,7 +288,8 @@ class APIConnectionScene extends Scene {
         // Ask the server for the next step so that the positions arrive just
         // when the agents finish moving towards the current ones
         const sinceUpdate = performance.now() - lastAgentsUpdate;
-        if (!this.updating && sinceUpdate >= this.settings.updateDelay - this.latency) {
+        if (simulationRunning && !this.updating
+                && sinceUpdate >= this.settings.updateDelay - this.latency) {
             this.updating = true;
             const requestedAt = performance.now();
             try {
@@ -287,6 +301,10 @@ class APIConnectionScene extends Scene {
                 }
             } finally {
                 this.updating = false;
+            }
+            // The server stopped the simulation: no more cars can be added
+            if (!simulationRunning) {
+                this.showStopMessage();
             }
         }
 

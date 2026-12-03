@@ -10,7 +10,6 @@ from .agent import (
     Car,
     Destination,
     Obstacle,
-    Pedestrian,
     Road,
     Traffic_Light,
 )
@@ -20,25 +19,32 @@ class CityModel(Model):
     """
     Creates a model based on a city map.
 
+    A new car is added at each free starting point (the road cells at the
+    corners of the map) when the simulation starts and then every
+    SPAWN_INTERVAL steps. The cars are removed when they reach their
+    destination. The simulation stops (running = False) when a car has to be
+    added and none of the starting points is free.
+
     Args:
-        N: Number of cars in the simulation
         seed: Random seed for the model
-        num_pedestrians: Number of pedestrians in the simulation
     """
 
-    def __init__(self, N, seed=42, num_pedestrians=3):
+    # Steps between the arrival of new cars
+    SPAWN_INTERVAL = 10
+
+    def __init__(self, seed=42):
 
         super().__init__(seed=seed)
 
         # Load the map dictionary. The dictionary maps the characters in the map file to the corresponding agent.
         dataDictionary = json.load(open("city_files/mapDictionary.json"))
 
-        self.num_agents = N
         self.traffic_lights = []
         self.destinations = []
-        self.arrived = 0  # Number of trips completed by all the cars
+        self.arrived = 0  # Number of cars that reached their destination
+        self.cars_added = 0  # Number of cars added to the environment
         self.road_dir = {}  # (x, y) -> direction name of every drivable cell
-        self.spawn_cells = []  # Road cells (no lights) where cars can appear
+        self.spawn_cells = []  # Starting points: road cells (no lights) where cars appear
 
         # Load the map file. The map file is a text file where each character represents an agent.
         with open("city_files/2025_base.txt") as baseFile:
@@ -59,7 +65,6 @@ class CityModel(Model):
                     if col in ["v", "^", ">", "<"]:
                         Road(self, cell, dataDictionary[col])
                         self.road_dir[cell.coordinate] = dataDictionary[col]
-                        self.spawn_cells.append(cell)
 
                     elif col in ["S", "s"]:
                         agent = Traffic_Light(
@@ -76,18 +81,23 @@ class CityModel(Model):
                     elif col == "D":
                         self.destinations.append(Destination(self, cell))
 
+        # The starting points are the road cells at the four corners of the map
+        # (this runs before the lights are placed on the roads, so they are not used)
+        corners = [
+            (0, 0),
+            (self.width - 1, 0),
+            (0, self.height - 1),
+            (self.width - 1, self.height - 1),
+        ]
+        self.spawn_cells = [self.grid[c] for c in corners if c in self.road_dir]
+
         self._set_light_directions()
         self._build_graphs()
 
-        # Cars and pedestrians
-        for _ in range(N):
-            self.spawn_car()
-
-        for _ in range(num_pedestrians):
-            if self.destinations:
-                Pedestrian(self, self.random.choice(self.destinations).cell)
-
+        # The first cars appear when the simulation starts
         self.running = True
+        if self.spawn_cars() == 0:
+            self.stop("no car could be added at the starting points")
 
     # ------------------------------------------------------------------
     # Map helpers
@@ -142,7 +152,7 @@ class CityModel(Model):
     def _build_graphs(self):
         """
         Builds the graph the cars use to find routes (directed, follows the
-        direction of the roads) and the one for pedestrians (undirected).
+        direction of the roads).
 
         A car on a cell can move to a neighbor road cell that is ahead of it
         (straight or diagonal, which allows turns) and does not go the
@@ -178,15 +188,6 @@ class CityModel(Model):
 
         self.graph = graph
 
-        walkable = set(self.road_dir) | {d.cell.coordinate for d in self.destinations}
-        walk = nx.Graph()
-        walk.add_nodes_from(walkable)
-        for x, y in walkable:
-            for dx, dy in ((1, 0), (0, 1)):
-                if (x + dx, y + dy) in walkable:
-                    walk.add_edge((x, y), (x + dx, y + dy))
-        self.walk_graph = walk
-
     def find_path(self, source, target, avoid=()):
         """
         Cheapest route for a car (A*) as a list of coordinates (source
@@ -211,42 +212,42 @@ class CityModel(Model):
         """
         return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
-    def find_walk_path(self, source, target):
-        """Shortest walk for a pedestrian as a list of coordinates, or None."""
-        try:
-            return nx.shortest_path(self.walk_graph, source, target)
-        except (nx.NetworkXNoPath, nx.NodeNotFound):
-            return None
-
     # ------------------------------------------------------------------
     # Cars
     # ------------------------------------------------------------------
-    def free_road_cell(self):
-        """A random road cell with no car or pedestrian on it, or None."""
-        free = [
-            cell
-            for cell in self.spawn_cells
-            if not any(isinstance(a, (Car, Pedestrian)) for a in cell.agents)
-        ]
-        return self.random.choice(free) if free else None
+    def spawn_cars(self):
+        """
+        Adds a car at each starting point that is free (without a car).
+        A car that has no reachable destination is not added.
+        Returns how many cars were added.
+        """
+        added = 0
+        for cell in self.spawn_cells:
+            if any(isinstance(agent, Car) for agent in cell.agents):
+                continue
+            car = Car(self, cell)
+            if car.destination is None:
+                car.remove()
+                continue
+            added += 1
+        self.cars_added += added
+        return added
 
-    def spawn_car(self):
-        cell = self.free_road_cell()
-        if cell is not None:
-            return Car(self, cell)
-        return None
-
-    def respawn(self, car):
-        """Puts a car that arrived at a new free place, with a new destination."""
-        cell = self.free_road_cell()
-        if cell is not None:
-            car.cell = cell
-            car.direction = self.road_dir.get(cell.coordinate, car.direction)
-        car.new_trip()
+    def stop(self, reason):
+        """Stops the simulation: the model does not advance anymore."""
+        self.running = False
+        print(f"Simulation stopped at step {self.steps}: {reason}.")
 
     def step(self):
         """Advance the model by one step."""
+        if not self.running:
+            return
+
         # Lights change first so every car sees the same state this step
         for light in self.traffic_lights:
             light.step()
-        self.agents.select(lambda a: isinstance(a, (Car, Pedestrian))).shuffle_do("step")
+        self.agents.select(lambda a: isinstance(a, Car)).shuffle_do("step")
+
+        # Every SPAWN_INTERVAL steps new cars enter the environment
+        if self.steps % self.SPAWN_INTERVAL == 0 and self.spawn_cars() == 0:
+            self.stop("no more cars can be added at the starting points")
