@@ -1,8 +1,8 @@
 services:
   backend:
     build:
-      # context: ./TrafficBackend
-      context: ./Backend
+      context: ./TrafficBackend
+      #context: ./Backend
       dockerfile: Dockerfile
     ports:
       - "8585:8585"
