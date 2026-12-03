@@ -26,6 +26,7 @@ import { Camera3D } from '../libs/camera3d.ts';
 import { cubeFaceColors } from '../libs/shapes.ts';
 import { loadObj } from '../libs/obj_loader.ts';
 import { loadSkyboxObj, loadTexture } from '../libs/skybox_loader.ts';
+import { Light3D } from '../libs/light3d.ts';
 
 // Functions and arrays for the communication with the API
 import { agents, obstacles, initAgentsModel,
@@ -39,6 +40,18 @@ import vsSkyboxGLSL from '../assets/shaders/vs_skybox.glsl?raw';
 import fsSkyboxGLSL from '../assets/shaders/fs_skybox.glsl?raw';
 import vsTexturedGLSL from '../assets/shaders/vs_textured.glsl?raw';
 import fsTexturedGLSL from '../assets/shaders/fs_textured.glsl?raw';
+import phongGLSL from '../assets/shaders/phong.glsl?raw';
+
+// The lighting code is shared by the fragment shaders that light the objects
+const withPhong = (fs: string) => fs.replace('// #include "phong.glsl"', phongGLSL);
+
+// Center of the map (36 x 37 cells): the light source moves around it
+const MAP_CENTER = { x: 17.5, z: 18 };
+
+// A color multiplied by a number, as the 3 components that the shaders use
+function scaleColor(color: number[], k: number): number[] {
+    return [color[0] * k, color[1] * k, color[2] * k];
+}
 
 // Fraction of each step that the agents use to turn towards the new direction
 const TURN_FRACTION = 0.4;
@@ -71,6 +84,19 @@ class APIConnectionScene extends Scene {
         lightIntensity: 1,
         // How much the texture of the water shows (0 = none)
         textureStrength: 1,
+        // The light source of the scene (a point light around the map)
+        sun: {
+            // Position: angle around the center of the map (degrees),
+            // distance to the center and height
+            angle: 56,
+            radius: 18,
+            height: 25,
+            // Move the light around the map by itself (degrees per second)
+            orbit: false,
+            orbitSpeed: 20,
+            // Brightness of the light (0 = night: only the lamps are visible)
+            intensity: 1,
+        },
     };
 
     // Duration of the animation in milliseconds
@@ -91,10 +117,20 @@ class APIConnectionScene extends Scene {
 
     constructor(gl: WebGL2RenderingContext) {
         super(gl, {
-            color: {vs: vsColorGLSL, fs: fsColorGLSL},
+            color: {vs: vsColorGLSL, fs: withPhong(fsColorGLSL)},
             skybox: {vs: vsSkyboxGLSL, fs: fsSkyboxGLSL},
-            textured: {vs: vsTexturedGLSL, fs: fsTexturedGLSL},
+            textured: {vs: vsTexturedGLSL, fs: withPhong(fsTexturedGLSL)},
         });
+
+        // The light source of the scene. Its position is set every frame from
+        // the settings. The colors are the ones of the light at full intensity.
+        this.addLight('sun', new Light3D(
+            0,
+            [0, 0, 0],
+            [0.45, 0.47, 0.52, 1],   // ambient: cool, soft
+            [0.60, 0.57, 0.50, 1],   // diffuse: warm
+            [1.00, 1.00, 1.00, 1],   // specular: white
+        ));
 
         // Configure the camera for this scene
         this.camera = new Camera3D(
@@ -140,10 +176,28 @@ class APIConnectionScene extends Scene {
         this.drawObject('skybox', {
             u_worldViewProjection: wvp,
             u_texture: this.skyboxTexture,
+            // The sky gets darker when the light source dims
+            u_brightness: 0.2 + 0.8 * Math.min(this.settings.sun.intensity, 1),
         });
 
         gl.depthMask(true);
         gl.enable(gl.CULL_FACE);
+    }
+
+    // Place the light source around the map, from the settings
+    updateSun(deltaTime: number): Light3D {
+        const s = this.settings.sun;
+        if (s.orbit) {
+            s.angle = (s.angle + s.orbitSpeed * deltaTime / 1000) % 360;
+        }
+        const angle = s.angle * Math.PI / 180;
+        const sun = this.getLight('sun');
+        sun.position = {
+            x: MAP_CENTER.x + s.radius * Math.cos(angle),
+            y: s.height,
+            z: MAP_CENTER.z + s.radius * Math.sin(angle),
+        };
+        return sun;
     }
 
     // Tell the user that the simulation is over
@@ -261,19 +315,24 @@ class APIConnectionScene extends Scene {
         gl.enable(gl.CULL_FACE);
         gl.enable(gl.DEPTH_TEST);
 
-        // Scene uniforms
+        // Check for camera keys and update the camera position
+        this.camera.checkKeys();
+        const viewProjectionMatrix = this.camera.setupViewProjection(gl);
+
+        // Move the light source and send it, with the camera, to all the programs
+        const sun = this.updateSun(deltaTime);
+        const intensity = this.settings.sun.intensity;
         const globalUniforms = {
             u_viewWorldPosition: this.camera.posArray,
+            u_lightPosition: sun.posArray,
+            u_ambientLight: scaleColor(sun.ambient, intensity),
+            u_diffuseLight: scaleColor(sun.diffuse, intensity),
+            u_specularLight: scaleColor(sun.specular, intensity),
         }
-        // Set the global uniforms for all the programs used
         for (const [_name, program] of this.programs) {
             gl.useProgram(program.program);
             twgl.setUniforms(program, globalUniforms);
         }
-
-        // Check for camera keys and update the camera position
-        this.camera.checkKeys();
-        const viewProjectionMatrix = this.camera.setupViewProjection(gl);
 
         // The sky goes first, everything else is drawn over it
         this.drawSkybox(viewProjectionMatrix);
@@ -371,6 +430,16 @@ class APIConnectionScene extends Scene {
         const textureFolder = gui.addFolder('Water:')
 
         textureFolder.add( this.settings, 'textureStrength', 0, 1, 0.05)
+
+        const sunFolder = gui.addFolder('Light source:')
+
+        sunFolder.add( this.settings.sun, 'intensity', 0, 2, 0.05)
+        // listen: the slider follows the angle while the light is orbiting
+        sunFolder.add( this.settings.sun, 'angle', 0, 360, 1).listen()
+        sunFolder.add( this.settings.sun, 'height', 2, 60, 1)
+        sunFolder.add( this.settings.sun, 'radius', 0, 60, 1)
+        sunFolder.add( this.settings.sun, 'orbit')
+        sunFolder.add( this.settings.sun, 'orbitSpeed', 5, 90, 1)
     }
 }
 
