@@ -25,6 +25,7 @@ import { Object3DProgram } from '../libs/object3d_multi_shader.ts';
 import { Camera3D } from '../libs/camera3d.ts';
 import { cubeFaceColors } from '../libs/shapes.ts';
 import { loadObj } from '../libs/obj_loader.ts';
+import { loadSkyboxObj, loadTexture } from '../libs/skybox_loader.ts';
 
 // Functions and arrays for the communication with the API
 import { agents, obstacles, initAgentsModel,
@@ -34,6 +35,8 @@ import { agents, obstacles, initAgentsModel,
 // Define the shader code, using GLSL 3.00
 import vsColorGLSL from '../assets/shaders/vs_color.glsl?raw';
 import fsColorGLSL from '../assets/shaders/fs_color.glsl?raw';
+import vsSkyboxGLSL from '../assets/shaders/vs_skybox.glsl?raw';
+import fsSkyboxGLSL from '../assets/shaders/fs_skybox.glsl?raw';
 
 class APIConnectionScene extends Scene {
 
@@ -56,10 +59,14 @@ class APIConnectionScene extends Scene {
     elapsed: number = 0;
     // The floor of the map: the river and the ground under the buildings
     terrain: Object3DProgram | null = null;
+    // The sky: a cube that always surrounds the camera
+    skybox: Object3DProgram | null = null;
+    skyboxTexture: WebGLTexture | null = null;
 
     constructor(gl: WebGL2RenderingContext) {
         super(gl, {
             color: {vs: vsColorGLSL, fs: fsColorGLSL},
+            skybox: {vs: vsSkyboxGLSL, fs: fsSkyboxGLSL},
         });
 
         // Configure the camera for this scene
@@ -85,6 +92,31 @@ class APIConnectionScene extends Scene {
         const model = this.addObject('rat', 'color', arrays, randomColor());
         // The model is about 3.5 units long, scale it to fit in one grid cell
         model.transforms.s = { x: 0.28, y: 0.28, z: 0.28 };
+    }
+
+    // Add the skybox: the cube geometry with its UVs and the texture
+    addSkybox(arrays: twgl.Arrays, texture: WebGLTexture): void {
+        this.skybox = this.addObject('skybox', 'skybox', arrays, randomColor());
+        this.skyboxTexture = texture;
+    }
+
+    // Draw the sky first, centered on the camera, without writing depth
+    drawSkybox(viewProjectionMatrix: Mat4): void {
+        if (!this.skybox || !this.skyboxTexture) return;
+        const { gl } = this;
+
+        gl.disable(gl.CULL_FACE);
+        gl.depthMask(false);   // the sky never hides anything
+
+        // Center the cube on the camera so it always surrounds it
+        const wvp = M4.multiply(viewProjectionMatrix, M4.translation(this.camera.posArray));
+        this.drawObject('skybox', {
+            u_worldViewProjection: wvp,
+            u_texture: this.skyboxTexture,
+        });
+
+        gl.depthMask(true);
+        gl.enable(gl.CULL_FACE);
     }
 
     // Add the floor of the map, built from the cells sent by the server
@@ -187,6 +219,9 @@ class APIConnectionScene extends Scene {
         this.camera.checkKeys();
         const viewProjectionMatrix = this.camera.setupViewProjection(gl);
 
+        // The sky goes first, everything else is drawn over it
+        this.drawSkybox(viewProjectionMatrix);
+
         if (this.terrain) {
             this.prepareObject(this.terrain, viewProjectionMatrix, 'terrain');
         }
@@ -272,6 +307,11 @@ async function main(): Promise<number> {
     const buildingFiles = [1, 2, 3, 4, 5].map((i) =>
         loadObj(`/models/edificio${i}.obj`, '/models/edificios.mtl'));
     const buildingNames = scene.addBuildingModels(await Promise.all(buildingFiles));
+
+    // Skybox: the cube model and the cross-shaped texture
+    scene.addSkybox(
+        await loadSkyboxObj('/models/skybox.obj'),
+        await loadTexture(gl, '/textures/skybox.png'));
 
     // Floor of the map: the roads are the river
     const terrainArrays = await getTerrain();
