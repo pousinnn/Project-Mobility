@@ -63,6 +63,8 @@ export class Object3DProgram {
     // Name of the geometry used to draw this object
     meshName: string = 'cube';
     oldPosArray: V3 = V3.create(0, 0, 0);
+    // Previous rotation around Y, used to turn smoothly
+    oldRotY: number = 0;
 
     constructor(
         gl: WebGL2RenderingContext,

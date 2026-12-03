@@ -30,7 +30,7 @@ import { loadSkyboxObj, loadTexture } from '../libs/skybox_loader.ts';
 // Functions and arrays for the communication with the API
 import { agents, obstacles, initAgentsModel,
          update, getAgents, getObstacles, getTerrain,
-         trafficLights, getTrafficLights } from '../libs/api_connection.js';
+         trafficLights, getTrafficLights, lastAgentsUpdate } from '../libs/api_connection.js';
 
 // Define the shader code, using GLSL 3.00
 import vsColorGLSL from '../assets/shaders/vs_color.glsl?raw';
@@ -39,6 +39,16 @@ import vsSkyboxGLSL from '../assets/shaders/vs_skybox.glsl?raw';
 import fsSkyboxGLSL from '../assets/shaders/fs_skybox.glsl?raw';
 import vsTexturedGLSL from '../assets/shaders/vs_textured.glsl?raw';
 import fsTexturedGLSL from '../assets/shaders/fs_textured.glsl?raw';
+
+// Fraction of each step that the agents use to turn towards the new direction
+const TURN_FRACTION = 0.4;
+
+// Interpolate between two angles (radians), taking the shortest way around
+function lerpAngle(from: number, to: number, t: number): number {
+    const twoPi = Math.PI * 2;
+    const delta = (((to - from + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
+    return from + delta * t;
+}
 
 // The texture of the water and how many times it repeats per unit
 interface WaterTexture {
@@ -66,7 +76,11 @@ class APIConnectionScene extends Scene {
     // Duration of the animation in milliseconds
     camera: Camera3D;
     object: Object3DProgram;
-    elapsed: number = 0;
+    // True while waiting for the server to answer the update
+    updating: boolean = false;
+    // How long the last update took to bring the positions (ms). The next
+    // request is made that much earlier, so the movement does not stop
+    latency: number = 0;
     // The floor of the map: the river and the ground under the buildings
     terrain: Object3DProgram | null = null;
     // The sky: a cube that always surrounds the camera
@@ -168,19 +182,22 @@ class APIConnectionScene extends Scene {
         viewProjectionMatrix: Mat4,
         meshName: string = 'cube',
         yOffset: number = 0,
-        tex: WaterTexture | null = null
+        tex: WaterTexture | null = null,
+        // Position and rotation to draw the object with, instead of its own.
+        // Used to draw the agents between two cells.
+        pose: { position: Vec3, rotationY: number } | null = null
     ): void {
         // Get the WebGL context and program info
 
         // Prepare the vector for translation and scale
-        const v3_tra: Vec3 = object.posArray;
+        const v3_tra: Vec3 = pose ? pose.position : object.posArray;
         v3_tra[1] += yOffset;
         const v3_sca: Vec3 = object.scaArray;
 
         // Create the individual transform matrices
         const scaMat: Mat4 = M4.scale(v3_sca);
         const rotXMat: Mat4 = M4.rotationX(object.transforms.rr.x);
-        const rotYMat: Mat4 = M4.rotationY(object.transforms.rr.y);
+        const rotYMat: Mat4 = M4.rotationY(pose ? pose.rotationY : object.transforms.rr.y);
         const rotZMat: Mat4 = M4.rotationZ(object.transforms.rr.z);
         const traMat: Mat4 = M4.translation(v3_tra);
 
@@ -255,12 +272,22 @@ class APIConnectionScene extends Scene {
         this.renderTrafficLights(viewProjectionMatrix);
         this.renderAgents(viewProjectionMatrix, deltaTime);
 
-        // Update the scene after the elapsed duration
-        if (this.elapsed >= this.settings.updateDelay) {
-            this.elapsed = 0;
-            await update(this, 'rat');
-        } else {
-            this.elapsed += deltaTime;
+        // Ask the server for the next step so that the positions arrive just
+        // when the agents finish moving towards the current ones
+        const sinceUpdate = performance.now() - lastAgentsUpdate;
+        if (!this.updating && sinceUpdate >= this.settings.updateDelay - this.latency) {
+            this.updating = true;
+            const requestedAt = performance.now();
+            try {
+                await update(this, 'rat');
+                // Time from the request until the new positions were applied
+                if (lastAgentsUpdate >= requestedAt) {
+                    this.latency = Math.min(lastAgentsUpdate - requestedAt,
+                                            this.settings.updateDelay / 2);
+                }
+            } finally {
+                this.updating = false;
+            }
         }
 
         return 0;
@@ -287,8 +314,26 @@ class APIConnectionScene extends Scene {
         viewProjectionMatrix: Mat4,
         deltaTime: number
     ): void {
+        // How far along the step the agents are: 0 = previous cell, 1 = current cell
+        const delay = this.settings.updateDelay;
+        const t = delay > 0
+            ? Math.min((performance.now() - lastAgentsUpdate) / delay, 1)
+            : 1;
+        // The turn happens at the beginning of the step
+        const tTurn = Math.min(t / TURN_FRACTION, 1);
+
         for (const object of agents) {
-                this.prepareObject(object, viewProjectionMatrix, 'rat', -0.5);
+            const from = object.oldPosArray as unknown as Vec3;
+            const to = object.posArray;
+            const position: Vec3 = V3.create(
+                from[0] + (to[0] - from[0]) * t,
+                from[1] + (to[1] - from[1]) * t,
+                from[2] + (to[2] - from[2]) * t,
+            );
+            const rotationY = lerpAngle(object.oldRotY, object.transforms.rr.y, tTurn);
+
+            this.prepareObject(object, viewProjectionMatrix, 'rat', -0.5, null,
+                               { position, rotationY });
         }
 
     }
