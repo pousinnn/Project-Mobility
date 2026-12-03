@@ -192,8 +192,8 @@ export async function getTrafficLights(
     models: { green: string, red: string },
 ) {
     lightModels = models;
-    // How far the post is from the center of the cell, so the boats can pass
-    const SIDE = 0.38;
+    // How far the lighthouse is from the center of the cell, so the boats can pass
+    const SIDE = 0.40;
     try {
         let response = await fetch(agent_server_uri + "getTrafficLights");
         if (!response.ok) return;
@@ -211,8 +211,8 @@ export async function getTrafficLights(
                 const newLight = scene.duplicateObject(`light_${light.id}`, mesh, randomColor());
                 newLight.id = light.id;
                 newLight.meshName = mesh;
-                // The post stands on the right side of the road (looking from
-                // above), and its lamps face the cars that are arriving
+                // The lighthouse stands on the side of the road, and its
+                // windows face the cars that are arriving
                 newLight.setPosition(light.x - fz * SIDE, light.y, light.z + fx * SIDE);
                 newLight.transforms.rr.y = Math.atan2(fz, -fx);
                 trafficLights.push(newLight);
