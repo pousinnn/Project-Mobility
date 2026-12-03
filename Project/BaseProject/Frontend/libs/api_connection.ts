@@ -21,6 +21,10 @@ export const agents: Object3DProgram[] = [];
 export const obstacles: Object3DProgram[] = [];
 export const trafficLights: Object3DProgram[] = [];
 
+// Moment (performance.now) when the last positions of the agents were applied.
+// The scene uses it to know how far the agents are between two cells.
+export let lastAgentsUpdate = 0;
+
 // Names of the models of a traffic light in green and in red.
 // They are set the first time the traffic lights are requested.
 let lightModels = { green: '', red: '' };
@@ -30,6 +34,11 @@ let lightModels = { green: '', red: '' };
 const FORWARD: { [direction: string]: [number, number] } = {
     Up: [0, 1], Down: [0, -1], Left: [-1, 0], Right: [1, 0],
 };
+
+// Largest distance (in cells) that an agent moves in one step: a diagonal
+// is about 1.41. If an agent moves farther than this, it reappeared somewhere
+// else (arrived at its destination, or was moved), so it must not slide there.
+const MAX_STEP = 1.5;
 
 // Define the data object to send to the server
 const initData = {
@@ -94,6 +103,7 @@ export async function getAgents(
                     newAgent.setPosition(agent.x, agent.y, agent.z);
                     // Store the initial position
                     newAgent['oldPosArray'] = newAgent.posArray;
+                    newAgent.oldRotY = newAgent.transforms.rr.y;
                     agents.push(newAgent);
                 }
                 // Log the agents array
@@ -109,13 +119,18 @@ export async function getAgents(
                         // Update the agent's position
                         const oldPos = current_agent.posArray;
                         current_agent.oldPosArray = oldPos;
+                        current_agent.oldRotY = current_agent.transforms.rr.y;
                         current_agent.setPosition(agent.x, agent.y, agent.z);
 
                         // Turn the agent towards the direction it moved
                         // (the model looks towards +X when the rotation is 0)
                         const dx = agent.x - oldPos[0];
                         const dz = agent.z - oldPos[2];
-                        if (dx != 0 || dz != 0) {
+                        if (Math.hypot(dx, dz) > MAX_STEP) {
+                            // It reappeared somewhere else: show it there directly,
+                            // without moving across the map or turning
+                            current_agent.oldPosArray = current_agent.posArray;
+                        } else if (dx != 0 || dz != 0) {
                             current_agent.transforms.rr.y = Math.atan2(-dz, dx);
                         }
                     }
@@ -124,6 +139,10 @@ export async function getAgents(
                     //            " NEW: ", current_agent.posArray);
                 }
             }
+
+            // The new positions are in place (this runs in the same task,
+            // so no frame is drawn between the positions and this mark)
+            lastAgentsUpdate = performance.now();
         }
 
     } catch (error) {
