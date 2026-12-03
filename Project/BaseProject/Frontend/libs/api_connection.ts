@@ -19,6 +19,17 @@ const agent_server_uri = "http://localhost:8585/";
 // Initialize arrays to store agents and obstacles
 export const agents: Object3DProgram[] = [];
 export const obstacles: Object3DProgram[] = [];
+export const trafficLights: Object3DProgram[] = [];
+
+// Names of the models of a traffic light in green and in red.
+// They are set the first time the traffic lights are requested.
+let lightModels = { green: '', red: '' };
+
+// Direction of the traffic -> (x, z) it moves towards. The z axis of the scene
+// is the y axis of the grid in the server.
+const FORWARD: { [direction: string]: [number, number] } = {
+    Up: [0, 1], Down: [0, -1], Left: [-1, 0], Right: [1, 0],
+};
 
 // Define the data object to send to the server
 const initData = {
@@ -171,6 +182,48 @@ export async function getObstacles(
 }
 
 /*
+ * Retrieves the traffic lights from the agent server and places a model of a
+ * traffic light in each one. It is called again after each step, to change
+ * the model between green and red when the light changes.
+ * The server must have the traffic lights (only the traffic server has).
+ */
+export async function getTrafficLights(
+    scene: Scene,
+    models: { green: string, red: string },
+) {
+    lightModels = models;
+    // How far the post is from the center of the cell, so the boats can pass
+    const SIDE = 0.38;
+    try {
+        let response = await fetch(agent_server_uri + "getTrafficLights");
+        if (!response.ok) return;
+        const result = await response.json();
+
+        for (const light of result.positions) {
+            const mesh = light.state ? models.green : models.red;
+            const existing = trafficLights.find((l) => l.id == light.id);
+
+            if (existing) {
+                // Only the color of the light changes
+                existing.meshName = mesh;
+            } else {
+                const [fx, fz] = FORWARD[light.direction] ?? FORWARD.Right;
+                const newLight = scene.duplicateObject(`light_${light.id}`, mesh, randomColor());
+                newLight.id = light.id;
+                newLight.meshName = mesh;
+                // The post stands on the right side of the road (looking from
+                // above), and its lamps face the cars that are arriving
+                newLight.setPosition(light.x - fz * SIDE, light.y, light.z + fx * SIDE);
+                newLight.transforms.rr.y = Math.atan2(fz, -fx);
+                trafficLights.push(newLight);
+            }
+        }
+    } catch (error) {
+        console.log(error);
+    }
+}
+
+/*
  * Builds the floor of the map as a single mesh:
  * - the roads (and the cells with traffic lights) are the river
  * - the cells with buildings get a floor of dirt
@@ -247,6 +300,10 @@ export async function update(
         if (response.ok) {
             // Retrieve the updated agent positions
             await getAgents(scene, name);
+            // Change the traffic lights that switched color
+            if (lightModels.red !== '') {
+                await getTrafficLights(scene, lightModels);
+            }
             // Log a message indicating that the agents have been updated
             //console.log("Updated agents");
         }

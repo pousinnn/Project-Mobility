@@ -5,6 +5,8 @@
  * into the vertex colors using the normals of the model.
  *
  * Each material's Kd color (from the .mtl) becomes the vertex color.
+ * If the material has an emissive color (Ke), it is drawn at full brightness
+ * (without shading), like a lamp that is turned on.
  */
 
 'use strict';
@@ -12,6 +14,8 @@
 import type { Arrays } from 'twgl-base.js';
 
 type RGB = [number, number, number];
+type Material = { color: RGB, emissive: boolean };
+const DEFAULT_MATERIAL: Material = { color: [0.8, 0.8, 0.8], emissive: false };
 
 // Fixed direction of the light used to bake the shading
 const LIGHT: RGB = normalize([0.4, 1.0, 0.6]);
@@ -22,30 +26,33 @@ function normalize(v: RGB): RGB {
     return [v[0] / l, v[1] / l, v[2] / l];
 }
 
-// Read the diffuse color (Kd) of each material in the .mtl text
-export function parseMtl(text: string): Map<string, RGB> {
-    const materials = new Map<string, RGB>();
+// Read the diffuse color (Kd) and the emissive flag (Ke) of each material in the .mtl text
+export function parseMtl(text: string): Map<string, Material> {
+    const materials = new Map<string, Material>();
     let current = '';
     for (const rawLine of text.split('\n')) {
         const p = rawLine.trim().split(/\s+/);
         if (p[0] === 'newmtl') {
             current = p[1];
-            materials.set(current, [0.8, 0.8, 0.8]);
+            materials.set(current, { color: [0.8, 0.8, 0.8], emissive: false });
         } else if (p[0] === 'Kd' && current !== '') {
-            materials.set(current, [Number(p[1]), Number(p[2]), Number(p[3])]);
+            materials.get(current)!.color = [Number(p[1]), Number(p[2]), Number(p[3])];
+        } else if (p[0] === 'Ke' && current !== '') {
+            // A material that emits light (any color other than black)
+            materials.get(current)!.emissive = Number(p[1]) + Number(p[2]) + Number(p[3]) > 0;
         }
     }
     return materials;
 }
 
 // Convert the .obj text into arrays ready for twgl (non indexed triangles)
-export function parseObj(objText: string, materials: Map<string, RGB>): Arrays {
+export function parseObj(objText: string, materials: Map<string, Material>): Arrays {
     const v: RGB[] = [];
     const vn: RGB[] = [];
     const position: number[] = [];
     const normal: number[] = [];
     const color: number[] = [];
-    let material: RGB = [0.8, 0.8, 0.8];
+    let material: Material = DEFAULT_MATERIAL;
 
     for (const rawLine of objText.split('\n')) {
         const p = rawLine.trim().split(/\s+/);
@@ -57,7 +64,7 @@ export function parseObj(objText: string, materials: Map<string, RGB>): Arrays {
                 vn.push([Number(p[1]), Number(p[2]), Number(p[3])]);
                 break;
             case 'usemtl':
-                material = materials.get(p[1]) ?? [0.8, 0.8, 0.8];
+                material = materials.get(p[1]) ?? DEFAULT_MATERIAL;
                 break;
             case 'f': {
                 // Each corner is "v", "v//vn" or "v/vt/vn"
@@ -83,10 +90,11 @@ export function parseObj(objText: string, materials: Map<string, RGB>): Arrays {
                     for (const corner of tri) {
                         const n = corner.vn >= 0 ? vn[corner.vn] : faceNormal;
                         const diffuse = Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]);
-                        const k = AMBIENT + (1 - AMBIENT) * diffuse;
+                        const k = material.emissive ? 1 : AMBIENT + (1 - AMBIENT) * diffuse;
+                        const c = material.color;
                         position.push(...v[corner.v]);
                         normal.push(...n);
-                        color.push(material[0] * k, material[1] * k, material[2] * k, 1);
+                        color.push(c[0] * k, c[1] * k, c[2] * k, 1);
                     }
                 }
                 break;
