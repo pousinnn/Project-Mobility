@@ -52,6 +52,7 @@ export function parseObj(objText: string, materials: Map<string, Material>): Arr
     const position: number[] = [];
     const normal: number[] = [];
     const color: number[] = [];
+    const emission: number[] = [];
     let material: Material = DEFAULT_MATERIAL;
 
     for (const rawLine of objText.split('\n')) {
@@ -95,6 +96,7 @@ export function parseObj(objText: string, materials: Map<string, Material>): Arr
                         position.push(...v[corner.v]);
                         normal.push(...n);
                         color.push(c[0] * k, c[1] * k, c[2] * k, 1);
+                        emission.push(material.emissive ? 1 : 0);
                     }
                 }
                 break;
@@ -106,6 +108,8 @@ export function parseObj(objText: string, materials: Map<string, Material>): Arr
         a_position: { numComponents: 3, data: position },
         a_normal: { numComponents: 3, data: normal },
         a_color: { numComponents: 4, data: color },
+        // Marks the vertices of the lamps, so the shader can change their intensity
+        a_emission: { numComponents: 1, data: emission },
     };
 }
 

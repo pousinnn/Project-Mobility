@@ -46,6 +46,8 @@ class APIConnectionScene extends Scene {
             z: 10,
         },
         updateDelay: 1000,
+        // Intensity of the light of the lighthouses (1 = normal)
+        lightIntensity: 1,
     };
 
     // Duration of the animation in milliseconds
@@ -153,6 +155,7 @@ class APIConnectionScene extends Scene {
             u_diffuseColor: object.color,
             u_specularColor: object.color,
             u_shininess: object.shininess,
+            u_lightIntensity: this.settings.lightIntensity,
         }
 
         this.drawObject(meshName, uniforms);
@@ -236,6 +239,10 @@ class APIConnectionScene extends Scene {
         const animFolder = gui.addFolder('Animation:')
 
         animFolder.add( this.settings, 'updateDelay', 0, 2000)
+
+        const lightFolder = gui.addFolder('Lights:')
+
+        lightFolder.add( this.settings, 'lightIntensity', 0, 2, 0.05)
     }
 }
 
