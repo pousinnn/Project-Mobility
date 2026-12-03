@@ -1,3 +1,7 @@
+/*
+ * Helpers to load the skybox model and the textures.
+ */
+
 import * as twgl from 'twgl-base.js';
 import type { Arrays } from 'twgl-base.js';
 
@@ -35,12 +39,19 @@ export async function loadSkyboxObj(objUrl: string): Promise<Arrays> {
     };
 }
 
-export function loadTexture(gl: WebGL2RenderingContext, url: string): Promise<WebGLTexture> {
+// Load an image as a texture.
+// repeat = false: for the skybox (no repetition, no seams at the edges)
+// repeat = true:  for textures that tile (the surfaces), with mipmaps
+export function loadTexture(
+    gl: WebGL2RenderingContext,
+    url: string,
+    repeat: boolean = false
+): Promise<WebGLTexture> {
     return new Promise((resolve, reject) => {
-        const texture = twgl.createTexture(
-            gl,
-            { src: url, min: gl.LINEAR, mag: gl.LINEAR, wrap: gl.CLAMP_TO_EDGE },
-            (err) => (err ? reject(err) : resolve(texture)),
-        );
+        const options = repeat
+            ? { src: url, min: gl.LINEAR_MIPMAP_LINEAR, mag: gl.LINEAR, wrap: gl.REPEAT }
+            : { src: url, min: gl.LINEAR, mag: gl.LINEAR, wrap: gl.CLAMP_TO_EDGE };
+        const texture = twgl.createTexture(gl, options,
+            (err?: unknown) => (err ? reject(err) : resolve(texture)));
     });
 }

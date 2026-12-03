@@ -238,9 +238,16 @@ export async function getTerrain(): Promise<Arrays | null> {
     const position: number[] = [];
     const normal: number[] = [];
     const color: number[] = [];
+    // UVs follow the world coordinates, so the texture continues from one cell to the next
+    const texcoord: number[] = [];
+    // 0 = ground, 1 = water: tells the shader which texture to use
+    const surface: number[] = [];
 
     // Add a flat square, 1 x 1, centered in (x, z)
-    function addTile(x: number, z: number, y: number, c: [number, number, number]) {
+    function addTile(
+        x: number, z: number, y: number,
+        c: [number, number, number], surfaceId: number
+    ) {
         const corners = [
             [x - 0.5, z - 0.5], [x - 0.5, z + 0.5],
             [x + 0.5, z + 0.5], [x + 0.5, z - 0.5],
@@ -249,6 +256,8 @@ export async function getTerrain(): Promise<Arrays | null> {
             position.push(corners[k][0], y, corners[k][1]);
             normal.push(0, 1, 0);
             color.push(c[0], c[1], c[2], 1);
+            texcoord.push(corners[k][0], corners[k][1]);
+            surface.push(surfaceId);
         }
     }
 
@@ -266,14 +275,14 @@ export async function getTerrain(): Promise<Arrays | null> {
 
     for (const endpoint of ["getObstacles", "getDestinations"]) {
         for (const cell of await cellsOf(endpoint)) {
-            addTile(cell.x, cell.z, GROUND_Y, [0.30, 0.26, 0.22]);
+            addTile(cell.x, cell.z, GROUND_Y, [0.30, 0.26, 0.22], 0);
         }
     }
     for (const endpoint of ["getRoads", "getTrafficLights"]) {
         for (const cell of await cellsOf(endpoint)) {
             // Two similar tones, in a checkerboard, so the water is not flat
             const light = (cell.x + cell.z) % 2 == 0;
-            addTile(cell.x, cell.z, WATER_Y, light ? [0.16, 0.40, 0.44] : [0.19, 0.45, 0.49]);
+            addTile(cell.x, cell.z, WATER_Y, light ? [0.16, 0.40, 0.44] : [0.19, 0.45, 0.49], 1);
         }
     }
 
@@ -282,6 +291,8 @@ export async function getTerrain(): Promise<Arrays | null> {
         a_position: { numComponents: 3, data: position },
         a_normal: { numComponents: 3, data: normal },
         a_color: { numComponents: 4, data: color },
+        a_texcoord: { numComponents: 2, data: texcoord },
+        a_surface: { numComponents: 1, data: surface },
     };
 }
 
