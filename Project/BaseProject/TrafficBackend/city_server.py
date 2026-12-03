@@ -7,11 +7,15 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS, cross_origin
 from traffic_base.agent import *
 from traffic_base.model import CityModel
+#from contest_api import validate_attempt
 
 # Size of the board:
 width = 28
 height = 28
-cityModel = None
+# The model exists from the start, so the server answers even if the page
+# did not call /init (for example, after the server was restarted).
+# /init creates a new one every time the page is loaded.
+cityModel = CityModel()
 currentStep = 0
 
 # This application will be used to interact with WebGL
@@ -132,6 +136,17 @@ def getObstacles():
         print(e)
         return jsonify({"message": "Error with obstacle positions"}), 500
 
+'''
+# This route sends the current results (cars in the environment, cars that
+# arrived and cars added) to the contest API, to test the connection with it
+@app.route("/validateAttempt", methods=["GET"])
+@cross_origin()
+def validateAttempt():
+    if cityModel is None:
+        return jsonify({"message": "The model has not been initialized"}), 400
+    result = validate_attempt(cityModel)
+    return jsonify(result), (200 if result["ok"] else 502)
+'''
 
 # This route will be used to update the model
 @app.route("/update", methods=["GET"])

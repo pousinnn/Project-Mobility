@@ -1,12 +1,13 @@
 /*
  * Minimal loader for Wavefront .obj / .mtl files.
  * Builds the arrays that the 'color' shader expects (a_position, a_normal,
- * a_color). The shader has no lighting, so a simple fixed light is baked
- * into the vertex colors using the normals of the model.
+ * a_color, a_emission). The lighting is done by the shader, with the light
+ * source of the scene, using the normals of the model.
  *
  * Each material's Kd color (from the .mtl) becomes the vertex color.
- * If the material has an emissive color (Ke), it is drawn at full brightness
- * (without shading), like a lamp that is turned on.
+ * If the material has an emissive color (Ke), its vertices are marked as
+ * emissive: the shader draws them at full brightness (without lighting),
+ * like a lamp that is turned on.
  */
 
 'use strict';
@@ -16,10 +17,6 @@ import type { Arrays } from 'twgl-base.js';
 type RGB = [number, number, number];
 type Material = { color: RGB, emissive: boolean };
 const DEFAULT_MATERIAL: Material = { color: [0.8, 0.8, 0.8], emissive: false };
-
-// Fixed direction of the light used to bake the shading
-const LIGHT: RGB = normalize([0.4, 1.0, 0.6]);
-const AMBIENT = 0.5;
 
 function normalize(v: RGB): RGB {
     const l = Math.hypot(v[0], v[1], v[2]) || 1;
@@ -90,12 +87,10 @@ export function parseObj(objText: string, materials: Map<string, Material>): Arr
                     ]);
                     for (const corner of tri) {
                         const n = corner.vn >= 0 ? vn[corner.vn] : faceNormal;
-                        const diffuse = Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]);
-                        const k = material.emissive ? 1 : AMBIENT + (1 - AMBIENT) * diffuse;
                         const c = material.color;
                         position.push(...v[corner.v]);
                         normal.push(...n);
-                        color.push(c[0] * k, c[1] * k, c[2] * k, 1);
+                        color.push(c[0], c[1], c[2], 1);
                         emission.push(material.emissive ? 1 : 0);
                     }
                 }
