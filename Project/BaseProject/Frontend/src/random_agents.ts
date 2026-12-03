@@ -37,6 +37,14 @@ import vsColorGLSL from '../assets/shaders/vs_color.glsl?raw';
 import fsColorGLSL from '../assets/shaders/fs_color.glsl?raw';
 import vsSkyboxGLSL from '../assets/shaders/vs_skybox.glsl?raw';
 import fsSkyboxGLSL from '../assets/shaders/fs_skybox.glsl?raw';
+import vsTexturedGLSL from '../assets/shaders/vs_textured.glsl?raw';
+import fsTexturedGLSL from '../assets/shaders/fs_textured.glsl?raw';
+
+// The texture of the water and how many times it repeats per unit
+interface WaterTexture {
+    texture: WebGLTexture;
+    tiling: number;
+}
 
 class APIConnectionScene extends Scene {
 
@@ -51,6 +59,8 @@ class APIConnectionScene extends Scene {
         updateDelay: 1000,
         // Intensity of the light of the lighthouses (1 = normal)
         lightIntensity: 1,
+        // How much the texture of the water shows (0 = none)
+        textureStrength: 1,
     };
 
     // Duration of the animation in milliseconds
@@ -62,11 +72,14 @@ class APIConnectionScene extends Scene {
     // The sky: a cube that always surrounds the camera
     skybox: Object3DProgram | null = null;
     skyboxTexture: WebGLTexture | null = null;
+    // Texture of the water (the roads of the terrain)
+    waterTex: WaterTexture | null = null;
 
     constructor(gl: WebGL2RenderingContext) {
         super(gl, {
             color: {vs: vsColorGLSL, fs: fsColorGLSL},
             skybox: {vs: vsSkyboxGLSL, fs: fsSkyboxGLSL},
+            textured: {vs: vsTexturedGLSL, fs: fsTexturedGLSL},
         });
 
         // Configure the camera for this scene
@@ -119,9 +132,15 @@ class APIConnectionScene extends Scene {
         gl.enable(gl.CULL_FACE);
     }
 
+    // Set the texture of the water. The terrain has UVs, and only the
+    // cells of water (a_surface = 1) show the texture
+    setWaterTexture(texture: WebGLTexture): void {
+        this.waterTex = { texture, tiling: 0.5 };
+    }
+
     // Add the floor of the map, built from the cells sent by the server
     addTerrain(arrays: twgl.Arrays): void {
-        this.terrain = this.addObject('terrain', 'color', arrays, randomColor());
+        this.terrain = this.addObject('terrain', 'textured', arrays, randomColor());
     }
 
     // Add the two models of a traffic light, a lighthouse with a green or a red light.
@@ -148,7 +167,8 @@ class APIConnectionScene extends Scene {
         object: Object3DProgram,
         viewProjectionMatrix: Mat4,
         meshName: string = 'cube',
-        yOffset: number = 0
+        yOffset: number = 0,
+        tex: WaterTexture | null = null
     ): void {
         // Get the WebGL context and program info
 
@@ -188,6 +208,12 @@ class APIConnectionScene extends Scene {
             u_specularColor: object.color,
             u_shininess: object.shininess,
             u_lightIntensity: this.settings.lightIntensity,
+            // Only used by the terrain, drawn with the 'textured' program
+            ...(tex ? {
+                u_texture: tex.texture,
+                u_tiling: tex.tiling,
+                u_texStrength: this.settings.textureStrength,
+            } : {}),
         }
 
         this.drawObject(meshName, uniforms);
@@ -223,7 +249,7 @@ class APIConnectionScene extends Scene {
         this.drawSkybox(viewProjectionMatrix);
 
         if (this.terrain) {
-            this.prepareObject(this.terrain, viewProjectionMatrix, 'terrain');
+            this.prepareObject(this.terrain, viewProjectionMatrix, 'terrain', 0, this.waterTex);
         }
         this.renderObstacles(viewProjectionMatrix, deltaTime);
         this.renderTrafficLights(viewProjectionMatrix);
@@ -278,6 +304,10 @@ class APIConnectionScene extends Scene {
         const lightFolder = gui.addFolder('Lights:')
 
         lightFolder.add( this.settings, 'lightIntensity', 0, 2, 0.05)
+
+        const textureFolder = gui.addFolder('Water:')
+
+        textureFolder.add( this.settings, 'textureStrength', 0, 1, 0.05)
     }
 }
 
@@ -307,6 +337,9 @@ async function main(): Promise<number> {
     const buildingFiles = [1, 2, 3, 4, 5].map((i) =>
         loadObj(`/models/edificio${i}.obj`, '/models/edificios.mtl'));
     const buildingNames = scene.addBuildingModels(await Promise.all(buildingFiles));
+
+    // Texture of the water (it tiles, so it uses the repeat mode)
+    scene.setWaterTexture(await loadTexture(gl, '/textures/water.png', true));
 
     // Skybox: the cube model and the cross-shaped texture
     scene.addSkybox(
