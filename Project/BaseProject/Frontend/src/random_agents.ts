@@ -90,7 +90,7 @@ class APIConnectionScene extends Scene {
         this.terrain = this.addObject('terrain', 'color', arrays, randomColor());
     }
 
-    // Add the two models of a traffic light (green and red).
+    // Add the two models of a traffic light, a lighthouse with a green or a red light.
     // The traffic lights will be copies of these, and swap between them.
     addTrafficLightModels(green: twgl.Arrays, red: twgl.Arrays): { green: string, red: string } {
         this.addObject('light_green', 'color', green, randomColor());
@@ -274,8 +274,8 @@ async function main(): Promise<number> {
 
     // The traffic lights (they only exist in the traffic server)
     const lightNames = scene.addTrafficLightModels(
-        await loadObj('/models/semaforo_verde.obj', '/models/semaforos.mtl'),
-        await loadObj('/models/semaforo_rojo.obj', '/models/semaforos.mtl'));
+        await loadObj('/models/faro_verde.obj', '/models/faros.mtl'),
+        await loadObj('/models/faro_rojo.obj', '/models/faros.mtl'));
 
     // Get the agents and obstacles
     await getAgents(scene, 'rat');
