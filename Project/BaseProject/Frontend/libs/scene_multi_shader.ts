@@ -85,6 +85,11 @@ export abstract class Scene {
         return copy;
     }
 
+    // Removes an object from the scene (the geometry of its template stays)
+    removeObject(name: string): void {
+        this.objects.delete(name);
+    }
+
     protected getObject(name: string): Object3DProgram {
         const object = this.objects.get(name);
         if (!object) {

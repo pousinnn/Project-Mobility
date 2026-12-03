@@ -10,7 +10,8 @@ class Car(CellAgent):
     """
     Car. Drives along the roads towards a destination. It follows the
     direction of the roads (the route comes from the model's road graph) and
-    waits for red lights, other cars and pedestrians.
+    waits for red lights and other cars. When it reaches its destination it is
+    removed from the environment.
     """
 
     # Steps a car waits behind another car before looking for another route
@@ -29,7 +30,6 @@ class Car(CellAgent):
         self.destination = None
         self.path = []
         self.blocked_steps = 0
-        self.trips = 0
         self.new_trip()
 
     def new_trip(self):
@@ -55,18 +55,14 @@ class Car(CellAgent):
     def blocker(self, cell):
         """
         Returns what prevents the car from entering the cell
-        ("car", "pedestrian", "light") or None if it is free.
+        ("car", "light") or None if it is free.
         """
         reason = None
         for agent in cell.agents:
             if isinstance(agent, Car):
                 return "car"
-            # Pedestrians waiting at a destination are not on the road, so
-            # they do not stop a car that arrives there
-            if isinstance(agent, Pedestrian) and cell.coordinate in self.model.road_dir:
-                reason = "pedestrian"
-            elif isinstance(agent, Traffic_Light) and not agent.state:
-                reason = reason or "light"
+            if isinstance(agent, Traffic_Light) and not agent.state:
+                reason = "light"
         return reason
 
     def step(self):
@@ -76,12 +72,10 @@ class Car(CellAgent):
         if self.destination is None and not self.new_trip():
             return
 
-        # Arrived: count the trip and start a new one somewhere else.
-        # (The same agent is reused so the ids seen by the client stay fixed.)
+        # Arrived: the car leaves the environment
         if self.cell.coordinate == self.destination.cell.coordinate:
-            self.trips += 1
             self.model.arrived += 1
-            self.model.respawn(self)
+            self.remove()
             return
 
         if not self.path and not self.new_trip():
@@ -110,124 +104,6 @@ class Car(CellAgent):
             if path:
                 self.path = path[1:]
                 self.blocked_steps = 0
-
-
-class Pedestrian(CellAgent):
-    """
-    Pedestrian. Walks between destination points. The map has no sidewalks, so
-    it walks over roads and destination cells (never through buildings), in
-    any direction. It only steps onto a cell with no car and with no car about
-    to enter it; cars in turn wait for pedestrians.
-    """
-
-    SLOWDOWN = 2  # moves once every SLOWDOWN steps (slower than a car)
-    MAX_WALK = 10  # preferred maximum length of a walk, in cells
-    PATIENCE = 6  # steps waiting before choosing another place to go
-
-    def __init__(self, model, cell):
-        """
-        Creates a new pedestrian.
-        Args:
-            model: Model reference for the agent
-            cell: The initial position of the agent
-        """
-        super().__init__(model)
-        self.cell = cell
-        self.path = []
-        self.rest = 0
-        self.waiting = 0
-        self.new_goal()
-
-    def new_goal(self):
-        """
-        Picks a destination point to walk to, preferring short walks.
-        """
-        goals = [d for d in self.model.destinations if d.cell is not self.cell]
-        self.model.random.shuffle(goals)
-        best = None
-        for goal in goals:
-            path = self.model.find_walk_path(
-                self.cell.coordinate, goal.cell.coordinate
-            )
-            if not path:
-                continue
-            if best is None or len(path) < len(best):
-                best = path
-            if len(path) - 1 <= self.MAX_WALK:
-                break
-        self.path = best[1:] if best else []
-        self.waiting = 0
-
-    def is_safe(self, cell):
-        """
-        A cell is safe if it has no car and no car is about to drive into it.
-        """
-        if any(isinstance(a, Car) for a in cell.agents):
-            return False
-        x, y = cell.coordinate
-        for name, (dx, dy) in DIRECTIONS.items():
-            behind = self.model.cell_or_none((x - dx, y - dy))
-            if behind is None:
-                continue
-            for agent in behind.agents:
-                if isinstance(agent, Car) and agent.direction == name:
-                    return False
-        return True
-
-    def make_way(self, blocked_cell):
-        """
-        The cars in the way may be waiting for this pedestrian, so neither
-        could move. Step aside to a neighbor cell without cars (preferably a
-        safe one that is off the road), rest a moment and plan the walk again.
-        If it is boxed in by cars, it goes to a random destination point
-        (like entering a building).
-        """
-        x, y = self.cell.coordinate
-        options = []
-        for dx, dy in DIRECTIONS.values():
-            cell = self.model.cell_or_none((x + dx, y + dy))
-            if (
-                cell is not None
-                and cell is not blocked_cell
-                and cell.coordinate in self.model.walk_graph
-                and not any(isinstance(a, Car) for a in cell.agents)
-            ):
-                options.append(cell)
-
-        safe = [c for c in options if self.is_safe(c)]
-        off_road = [c for c in safe if c.coordinate not in self.model.road_dir]
-        if off_road or safe or options:
-            self.cell = self.model.random.choice(off_road or safe or options)
-        else:
-            self.cell = self.model.random.choice(self.model.destinations).cell
-        self.path = []
-        self.waiting = 0
-
-    def step(self):
-        """
-        Walks one cell towards the goal, rests a bit when it arrives.
-        """
-        if self.model.steps % self.SLOWDOWN != 0:
-            return
-
-        if self.rest > 0:
-            self.rest -= 1
-            return
-
-        if not self.path:
-            self.rest = self.random.randint(3, 8)
-            self.new_goal()
-            return
-
-        next_cell = self.model.cell_at(self.path[0])
-        if self.is_safe(next_cell):
-            self.cell = next_cell
-            self.path.pop(0)
-            self.waiting = 0
-        else:
-            self.waiting += 1
-            if self.waiting >= self.PATIENCE:
-                self.make_way(next_cell)
 
 
 class Traffic_Light(FixedAgent):
@@ -277,7 +153,7 @@ class Destination(FixedAgent):
 
 class Obstacle(FixedAgent):
     """
-    Obstacle agent. These are the buildings: cars and pedestrians cannot enter them.
+    Obstacle agent. These are the buildings: cars cannot enter them.
     """
 
     def __init__(self, model, cell):

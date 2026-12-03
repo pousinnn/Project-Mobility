@@ -9,8 +9,6 @@ from traffic_base.agent import *
 from traffic_base.model import CityModel
 
 # Size of the board:
-number_agents = 10
-number_pedestrians = 3
 width = 28
 height = 28
 cityModel = None
@@ -44,26 +42,23 @@ def getPositions(agentType, extra=None):
 @app.route("/init", methods=["GET", "POST"])
 @cross_origin()
 def initModel():
-    global currentStep, cityModel, number_agents, number_pedestrians, width, height
+    global currentStep, cityModel, width, height
 
     if request.method == "POST":
         try:
-            number_agents = int(request.json.get("NAgents"))
-            number_pedestrians = int(
-                request.json.get("NPedestrians", number_pedestrians)
-            )
             width = int(request.json.get("width"))
             height = int(request.json.get("height"))
-            currentStep = 0
 
         except Exception as e:
             print(e)
             return jsonify({"message": "Error initializing the model"}), 500
 
-    print(f"Model parameters:{number_agents, number_pedestrians, width, height}")
+    currentStep = 0
+    print(f"Model parameters:{width, height}")
 
-    # Create the model using the parameters sent by the application
-    cityModel = CityModel(number_agents, num_pedestrians=number_pedestrians)
+    # Create the model. The cars are added by the model: at the starting
+    # points when it starts and then every few steps.
+    cityModel = CityModel()
 
     # Return a message to saying that the model was created successfully
     return jsonify(
@@ -82,17 +77,6 @@ def getAgents():
     except Exception as e:
         print(e)
         return jsonify({"message": "Error with the agent positions"}), 500
-
-
-# This route will be used to get the positions of the pedestrians
-@app.route("/getPedestrians", methods=["GET"])
-@cross_origin()
-def getPedestrians():
-    try:
-        return jsonify({"positions": getPositions(Pedestrian)})
-    except Exception as e:
-        print(e)
-        return jsonify({"message": "Error with the pedestrian positions"}), 500
 
 
 # This route will be used to get the positions and state of the traffic lights.
@@ -156,13 +140,18 @@ def updateModel():
     global currentStep, cityModel
     try:
         # Update the model and return a message to WebGL saying that the model was updated successfully
-        cityModel.step()
-        currentStep += 1
+        # Once the simulation has stopped the model does not advance anymore
+        if cityModel.running:
+            cityModel.step()
+            currentStep += 1
         return jsonify(
             {
                 "message": f"Model updated to step {currentStep}.",
                 "currentStep": currentStep,
                 "arrived": cityModel.arrived,
+                "carsAdded": cityModel.cars_added,
+                # false when no more cars can be added: the simulation is over
+                "running": cityModel.running,
             }
         )
     except Exception as e:

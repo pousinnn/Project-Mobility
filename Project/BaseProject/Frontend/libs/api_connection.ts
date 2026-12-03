@@ -21,6 +21,10 @@ export const agents: Object3DProgram[] = [];
 export const obstacles: Object3DProgram[] = [];
 export const trafficLights: Object3DProgram[] = [];
 
+// False when the server says that no more cars can be added: the simulation
+// is over and the scene stops asking for new steps.
+export let simulationRunning = true;
+
 // Moment (performance.now) when the last positions of the agents were applied.
 // The scene uses it to know how far the agents are between two cells.
 export let lastAgentsUpdate = 0;
@@ -42,7 +46,6 @@ const MAX_STEP = 1.5;
 
 // Define the data object to send to the server
 const initData = {
-    NAgents: 20,
     width: 28,
     height: 28
 };
@@ -54,6 +57,7 @@ const initData = {
  * Initializes the agents model by sending a POST request to the agent server.
  */
 export async function initAgentsModel() {
+    simulationRunning = true;
     try {
         // Send a POST request to the agent server to initialize the model
         let response = await fetch(agent_server_uri + "init", {
@@ -94,49 +98,48 @@ export async function getAgents(
             // Log the agent positions
             //console.log("getAgents positions: ", result.positions)
 
-            // Check if the agents array is empty
-            if (agents.length == 0) {
-                // Create new agents and add them to the agents array
-                for (const agent of result.positions) {
+            // The cars that are no longer in the server reached their
+            // destination: take them out of the scene
+            for (let i = agents.length - 1; i >= 0; i--) {
+                if (!result.positions.some((a: { id: string }) => a.id == agents[i].id)) {
+                    scene.removeObject(name + agents[i].id);
+                    agents.splice(i, 1);
+                }
+            }
+
+            for (const agent of result.positions) {
+                const current_agent = agents.find((object3d) => object3d.id == agent.id);
+
+                if (current_agent == undefined) {
+                    // A new car entered the environment: create it where it is,
+                    // looking towards the direction of its road
                     const newAgent = scene.duplicateObject(name + agent.id, name, randomColor());
                     newAgent.id = agent.id;
                     newAgent.setPosition(agent.x, agent.y, agent.z);
-                    // Store the initial position
+                    const [fx, fz] = FORWARD[agent.direction] ?? FORWARD.Right;
+                    newAgent.transforms.rr.y = Math.atan2(-fz, fx);
+                    // Store the initial position and rotation
                     newAgent['oldPosArray'] = newAgent.posArray;
                     newAgent.oldRotY = newAgent.transforms.rr.y;
                     agents.push(newAgent);
-                }
-                // Log the agents array
-                //console.log("Agents:", agents);
+                } else {
+                    // Update the agent's position
+                    const oldPos = current_agent.posArray;
+                    current_agent.oldPosArray = oldPos;
+                    current_agent.oldRotY = current_agent.transforms.rr.y;
+                    current_agent.setPosition(agent.x, agent.y, agent.z);
 
-            } else {
-                // Update the positions of existing agents
-                for (const agent of result.positions) {
-                    const current_agent = agents.find((object3d) => object3d.id == agent.id);
-
-                    // Check if the agent exists in the agents array
-                    if(current_agent != undefined){
-                        // Update the agent's position
-                        const oldPos = current_agent.posArray;
-                        current_agent.oldPosArray = oldPos;
-                        current_agent.oldRotY = current_agent.transforms.rr.y;
-                        current_agent.setPosition(agent.x, agent.y, agent.z);
-
-                        // Turn the agent towards the direction it moved
-                        // (the model looks towards +X when the rotation is 0)
-                        const dx = agent.x - oldPos[0];
-                        const dz = agent.z - oldPos[2];
-                        if (Math.hypot(dx, dz) > MAX_STEP) {
-                            // It reappeared somewhere else: show it there directly,
-                            // without moving across the map or turning
-                            current_agent.oldPosArray = current_agent.posArray;
-                        } else if (dx != 0 || dz != 0) {
-                            current_agent.transforms.rr.y = Math.atan2(-dz, dx);
-                        }
+                    // Turn the agent towards the direction it moved
+                    // (the model looks towards +X when the rotation is 0)
+                    const dx = agent.x - oldPos[0];
+                    const dz = agent.z - oldPos[2];
+                    if (Math.hypot(dx, dz) > MAX_STEP) {
+                        // It reappeared somewhere else: show it there directly,
+                        // without moving across the map or turning
+                        current_agent.oldPosArray = current_agent.posArray;
+                    } else if (dx != 0 || dz != 0) {
+                        current_agent.transforms.rr.y = Math.atan2(-dz, dx);
                     }
-
-                    //console.log("OLD: ", current_agent.oldPosArray,
-                    //            " NEW: ", current_agent.posArray);
                 }
             }
 
@@ -328,6 +331,11 @@ export async function update(
 
         // Check if the response was successful
         if (response.ok) {
+            // The server says when no more cars can be added
+            const result = await response.json();
+            if (result.running === false) {
+                simulationRunning = false;
+            }
             // Retrieve the updated agent positions
             await getAgents(scene, name);
             // Change the traffic lights that switched color
