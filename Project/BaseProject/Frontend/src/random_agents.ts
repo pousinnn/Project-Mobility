@@ -28,7 +28,8 @@ import { loadObj } from '../libs/obj_loader.ts';
 
 // Functions and arrays for the communication with the API
 import { agents, obstacles, initAgentsModel,
-         update, getAgents, getObstacles, getTerrain } from '../libs/api_connection.js';
+         update, getAgents, getObstacles, getTerrain,
+         trafficLights, getTrafficLights } from '../libs/api_connection.js';
 
 // Define the shader code, using GLSL 3.00
 import vsColorGLSL from '../assets/shaders/vs_color.glsl?raw';
@@ -87,6 +88,14 @@ class APIConnectionScene extends Scene {
     // Add the floor of the map, built from the cells sent by the server
     addTerrain(arrays: twgl.Arrays): void {
         this.terrain = this.addObject('terrain', 'color', arrays, randomColor());
+    }
+
+    // Add the two models of a traffic light (green and red).
+    // The traffic lights will be copies of these, and swap between them.
+    addTrafficLightModels(green: twgl.Arrays, red: twgl.Arrays): { green: string, red: string } {
+        this.addObject('light_green', 'color', green, randomColor());
+        this.addObject('light_red', 'color', red, randomColor());
+        return { green: 'light_green', red: 'light_red' };
     }
 
     // Add the building models. The obstacles will be copies of these.
@@ -179,6 +188,7 @@ class APIConnectionScene extends Scene {
             this.prepareObject(this.terrain, viewProjectionMatrix, 'terrain');
         }
         this.renderObstacles(viewProjectionMatrix, deltaTime);
+        this.renderTrafficLights(viewProjectionMatrix);
         this.renderAgents(viewProjectionMatrix, deltaTime);
 
         // Update the scene after the elapsed duration
@@ -200,6 +210,13 @@ class APIConnectionScene extends Scene {
                 this.prepareObject(object, viewProjectionMatrix, object.meshName, -0.5);
         }
 
+    }
+
+    // The post of each light stands on the water, like the agents
+    renderTrafficLights(viewProjectionMatrix: Mat4): void {
+        for (const light of trafficLights) {
+            this.prepareObject(light, viewProjectionMatrix, light.meshName, -0.5);
+        }
     }
 
     renderAgents(
@@ -255,8 +272,14 @@ async function main(): Promise<number> {
         scene.addTerrain(terrainArrays);
     }
 
+    // The traffic lights (they only exist in the traffic server)
+    const lightNames = scene.addTrafficLightModels(
+        await loadObj('/models/semaforo_verde.obj', '/models/semaforos.mtl'),
+        await loadObj('/models/semaforo_rojo.obj', '/models/semaforos.mtl'));
+
     // Get the agents and obstacles
     await getAgents(scene, 'rat');
+    await getTrafficLights(scene, lightNames);
     await getObstacles(scene, buildingNames);
     // Only the traffic server has destinations (they are also buildings).
     // With the random agents server this request just gets ignored.

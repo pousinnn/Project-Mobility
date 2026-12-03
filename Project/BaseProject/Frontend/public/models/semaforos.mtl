@@ -1,0 +1,16 @@
+newmtl concreto_sucio
+Kd 0.46 0.45 0.43
+newmtl hierro
+Kd 0.45 0.25 0.14
+newmtl ceniza
+Kd 0.18 0.18 0.19
+newmtl lampara_roja_on
+Kd 1.0 0.15 0.1
+Ke 1.0 0.15 0.1
+newmtl lampara_roja_off
+Kd 0.3 0.07 0.07
+newmtl lampara_verde_on
+Kd 0.2 1.0 0.35
+Ke 0.2 1.0 0.35
+newmtl lampara_verde_off
+Kd 0.05 0.24 0.1
