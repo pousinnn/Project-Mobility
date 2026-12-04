@@ -116,6 +116,4 @@ To launch both the frontend and backend, follow these steps:
 
 - If everything is running, you should acces the webpage:
     `http://localhost:5173/`
-- It should render a simple scene with cubes that are moving:
-
-![RandomAgentSimulation](../Images/Basic_Demo.png)
+- It should render a simple scene with cubes that are moving
