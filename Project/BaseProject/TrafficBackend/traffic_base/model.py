@@ -251,3 +251,26 @@ class CityModel(Model):
         # Every SPAWN_INTERVAL steps new cars enter the environment
         if self.steps % self.SPAWN_INTERVAL == 0 and self.spawn_cars() == 0:
             self.stop("no more cars can be added at the starting points")
+
+        if self.steps % 10 == 0:
+            import requests
+            url = "http://10.49.12.56:5000/api/"
+            endpoint = "validate_attempt"
+
+            data = {
+                "year" : 2026,
+                "classroom" : 321,
+                "name" : "Pau y Nico",
+                "current_cars": self.cars_added - self.arrived,
+                "total_arrived": self.arrived
+            }
+
+            headers = {
+                "Content-Type": "application/json"
+            }
+
+
+            response = requests.post(url+endpoint, data=json.dumps(data), headers=headers)
+
+            print("Request " + "successful" if response.status_code == 200 else "failed", "Status code:", response.status_code)
+            print("Response:", response.json())
