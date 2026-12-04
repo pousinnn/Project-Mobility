@@ -31,7 +31,8 @@ import { Light3D } from '../libs/light3d.ts';
 // Functions and arrays for the communication with the API
 import { agents, obstacles, initAgentsModel,
          update, getAgents, getObstacles, getTerrain,
-         trafficLights, getTrafficLights, lastAgentsUpdate, simulationRunning } from '../libs/api_connection.js';
+         trafficLights, getTrafficLights, lastAgentsUpdate, simulationRunning,
+         spawnInterval, setSpawnInterval, stats } from '../libs/api_connection.js';
 
 // Define the shader code, using GLSL 3.00
 import vsColorGLSL from '../assets/shaders/vs_color.glsl?raw';
@@ -47,45 +48,6 @@ const withPhong = (fs: string) => fs.replace('// #include "phong.glsl"', phongGL
 
 // Center of the map (36 x 37 cells): the light source moves around it
 const MAP_CENTER = { x: 17.5, z: 18 };
-
-// The lamps of the traffic lights also light their surroundings.
-// Maximum number of lamps sent to the shaders (the same as MAX_LAMPS in
-// phong.glsl). Every pixel loops over them, so a larger number is slower.
-// Only the lamps that can light something on the screen are sent, the
-// closest to the camera first.
-const MAX_LAMPS = 16;
-// Height of the lamp in the model of the traffic light, and the vertical shift
-// used when the traffic lights are drawn (see renderTrafficLights)
-const LAMP_HEIGHT = 1.097;
-const TRAFFIC_LIGHT_Y_OFFSET = -0.5;
-// Color of the light of each model
-const LAMP_GREEN = [0.15, 1.0, 0.35];
-const LAMP_RED = [1.0, 0.12, 0.08];
-
-// Planes of the view frustum (left, right, bottom, top, near, far) as
-// [a, b, c, d] with a normalized normal, from a view-projection matrix
-function frustumPlanes(m: Mat4): number[][] {
-    const row = (r: number) => [m[r], m[4 + r], m[8 + r], m[12 + r]];
-    const [r0, r1, r2, r3] = [row(0), row(1), row(2), row(3)];
-    const combos = [
-        r3.map((v, i) => v + r0[i]), r3.map((v, i) => v - r0[i]),
-        r3.map((v, i) => v + r1[i]), r3.map((v, i) => v - r1[i]),
-        r3.map((v, i) => v + r2[i]), r3.map((v, i) => v - r2[i]),
-    ];
-    return combos.map((p) => {
-        const l = Math.hypot(p[0], p[1], p[2]) || 1;
-        return [p[0] / l, p[1] / l, p[2] / l, p[3] / l];
-    });
-}
-
-// True if a sphere is at least partly inside the frustum
-function sphereInFrustum(planes: number[][], x: number, y: number, z: number, r: number): boolean {
-    return planes.every((p) => p[0] * x + p[1] * y + p[2] * z + p[3] >= -r);
-}
-
-// Arrays for the lamps, reused in every frame
-const lampPositions = new Float32Array(MAX_LAMPS * 3);
-const lampColors = new Float32Array(MAX_LAMPS * 3);
 
 // A color multiplied by a number, as the 3 components that the shaders use
 function scaleColor(color: number[], k: number): number[] {
@@ -119,6 +81,8 @@ class APIConnectionScene extends Scene {
             z: 10,
         },
         updateDelay: 1000,
+        // Steps between the arrival of new cars (the start value comes from the server)
+        spawnInterval: 10,
         // Intensity of the light of the lighthouses (1 = normal)
         lightIntensity: 1,
         // How much the texture of the water shows (0 = none)
@@ -132,13 +96,6 @@ class APIConnectionScene extends Scene {
             height: 25,
             // Brightness of the light (0 = night: only the lamps are visible)
             intensity: 1,
-        },
-        // The light that the lamps of the traffic lights give to the scene
-        lamps: {
-            // How bright it is (it also depends on the lightIntensity of the lamps)
-            strength: 1.5,
-            // Distance (in cells) where the light of a lamp fades out
-            range: 7,
         },
     };
 
@@ -157,6 +114,9 @@ class APIConnectionScene extends Scene {
     skyboxTexture: WebGLTexture | null = null;
     // Texture of the water (the roads of the terrain)
     waterTex: WaterTexture | null = null;
+    // Panel with the numbers of the simulation (see setupStats)
+    statsPanel: HTMLElement | null = null;
+    lastStatsHtml: string = '';
 
     constructor(gl: WebGL2RenderingContext) {
         super(gl, {
@@ -240,39 +200,39 @@ class APIConnectionScene extends Scene {
         return sun;
     }
 
-    // Positions and colors of the lamps of the traffic lights, as the flat
-    // arrays that the shaders use. The color follows the state of each light
-    // (green or red) and the intensity of the lamps.
-    // Only the lamps whose light can reach the screen are used (the frustum
-    // test), and if there are more than MAX_LAMPS, the closest to the camera.
-    getLamps(viewProjectionMatrix: Mat4): { count: number, positions: Float32Array, colors: Float32Array } {
-        const planes = frustumPlanes(viewProjectionMatrix);
-        const range = this.settings.lamps.range;
-        const cam = this.camera.posArray;
-        const k = this.settings.lamps.strength * this.settings.lightIntensity;
+    // Create the panel that shows the numbers of the simulation over the canvas
+    setupStats(): void {
+        const panel = document.createElement('div');
+        Object.assign(panel.style, {
+            position: 'fixed', top: 'calc(10vh + 12px)', left: '12px',
+            minWidth: '170px', padding: '10px 14px',
+            background: 'rgba(0, 0, 0, 0.65)', color: '#f0f0f0',
+            border: '1px solid #525252', borderRadius: '6px',
+            fontFamily: 'Verdana, Geneva, Tahoma, sans-serif', fontSize: '13px',
+            lineHeight: '1.6', fontVariantNumeric: 'tabular-nums',
+            pointerEvents: 'none',
+        });
+        document.body.appendChild(panel);
+        this.statsPanel = panel;
+        this.updateStats();
+    }
 
-        const visible: { pos: number[], color: number[], dist2: number }[] = [];
-        for (const light of trafficLights) {
-            const [x, y, z] = light.posArray;
-            const lampY = y + TRAFFIC_LIGHT_Y_OFFSET + LAMP_HEIGHT;
-            if (!sphereInFrustum(planes, x, lampY, z, range)) continue;
-            const dx = x - cam[0], dy = lampY - cam[1], dz = z - cam[2];
-            visible.push({
-                pos: [x, lampY, z],
-                color: light.meshName === 'light_green' ? LAMP_GREEN : LAMP_RED,
-                dist2: dx * dx + dy * dy + dz * dz,
-            });
+    // Show the current numbers (the DOM is only touched when they change)
+    updateStats(): void {
+        if (!this.statsPanel) return;
+        const rows: [string, number][] = [
+            ['Step', stats.step],
+            ['Spawned', stats.spawned],
+            ['Arrived', stats.arrived],
+            ['In the map', stats.inMap],
+        ];
+        const html = rows.map(([label, value]) =>
+            `<div style="display:flex;justify-content:space-between;gap:24px">` +
+            `<span>${label}</span><b>${value}</b></div>`).join('');
+        if (html !== this.lastStatsHtml) {
+            this.statsPanel.innerHTML = html;
+            this.lastStatsHtml = html;
         }
-        visible.sort((a, b) => a.dist2 - b.dist2);
-
-        const count = Math.min(visible.length, MAX_LAMPS);
-        lampPositions.fill(0);
-        lampColors.fill(0);
-        for (let i = 0; i < count; i++) {
-            lampPositions.set(visible[i].pos, i * 3);
-            lampColors.set(scaleColor(visible[i].color, k), i * 3);
-        }
-        return { count, positions: lampPositions, colors: lampColors };
     }
 
     // Tell the user that the simulation is over
@@ -397,17 +357,12 @@ class APIConnectionScene extends Scene {
         // Move the light source and send it, with the camera, to all the programs
         const sun = this.updateSun();
         const intensity = this.settings.sun.intensity;
-        const lamps = this.getLamps(viewProjectionMatrix);
         const globalUniforms = {
             u_viewWorldPosition: this.camera.posArray,
             u_lightPosition: sun.posArray,
             u_ambientLight: scaleColor(sun.ambient, intensity),
             u_diffuseLight: scaleColor(sun.diffuse, intensity),
             u_specularLight: scaleColor(sun.specular, intensity),
-            u_lampCount: lamps.count,
-            u_lampPositions: lamps.positions,
-            u_lampColors: lamps.colors,
-            u_lampRange: this.settings.lamps.range,
         }
         for (const [_name, program] of this.programs) {
             gl.useProgram(program.program);
@@ -433,6 +388,7 @@ class APIConnectionScene extends Scene {
             const requestedAt = performance.now();
             try {
                 await update(this, 'rat');
+                this.updateStats();
                 // Time from the request until the new positions were applied
                 if (lastAgentsUpdate >= requestedAt) {
                     this.latency = Math.min(lastAgentsUpdate - requestedAt,
@@ -502,12 +458,14 @@ class APIConnectionScene extends Scene {
         const animFolder = gui.addFolder('Animation:')
 
         animFolder.add( this.settings, 'updateDelay', 0, 2000)
+        // The server is told when the slider is released, not while it moves
+        animFolder.add( this.settings, 'spawnInterval', 1, 50, 1)
+            .name('spawnInterval (steps)')
+            .onFinishChange((value: number) => setSpawnInterval(value))
 
         const lightFolder = gui.addFolder('Lights:')
 
         lightFolder.add( this.settings, 'lightIntensity', 0, 2, 0.05)
-        lightFolder.add( this.settings.lamps, 'strength', 0, 4, 0.1)
-        lightFolder.add( this.settings.lamps, 'range', 1, 20, 0.5)
 
         const textureFolder = gui.addFolder('Water:')
 
@@ -576,7 +534,10 @@ async function main(): Promise<number> {
     // With the random agents server this request just gets ignored.
     await getObstacles(scene, buildingNames, 'getDestinations');
 
+    // The slider starts with the value that the server is using
+    scene.settings.spawnInterval = spawnInterval;
     scene.setupUI();
+    scene.setupStats();
     scene.draw(0);
 
     return 0;
