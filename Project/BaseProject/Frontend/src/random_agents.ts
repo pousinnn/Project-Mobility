@@ -85,7 +85,7 @@ class APIConnectionScene extends Scene {
             y: 10,
             z: 10,
         },
-        updateDelay: 1000,
+        updateDelay: 20,
         // Steps between the arrival of new cars (the start value comes from the server)
         spawnInterval: 10,
         // Intensity of the light of the lighthouses (1 = normal)

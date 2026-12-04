@@ -252,10 +252,11 @@ class CityModel(Model):
         if self.steps % self.SPAWN_INTERVAL == 0 and self.spawn_cars() == 0:
             self.stop("no more cars can be added at the starting points")
 
+        print(self.steps)
         if self.steps % 10 == 0:
             import requests
             url = "http://10.49.12.56:5000/api/"
-            endpoint = "validate_attempt"
+            endpoint = "attempt"
 
             data = {
                 "year" : 2026,
