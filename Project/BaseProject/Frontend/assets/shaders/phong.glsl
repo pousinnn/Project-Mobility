@@ -1,17 +1,15 @@
-uniform vec3 u_lightPosition;       // posición de la luz en el mundo
-uniform vec3 u_viewWorldPosition;   // posición de la cámara en el mundo
+uniform vec3 u_lightPosition;
+uniform vec3 u_viewWorldPosition; 
 uniform vec3 u_ambientLight;
 uniform vec3 u_diffuseLight;
 uniform vec3 u_specularLight;
 
-// Luces de los semáforos: una luz puntual chica por faro (verde o roja)
 #define MAX_LAMPS 64
 uniform int u_numLamps;
 uniform vec3 u_lampPositions[MAX_LAMPS];
 uniform vec3 u_lampColors[MAX_LAMPS];
-uniform float u_lampRange;          // hasta dónde llega la luz de un faro
+uniform float u_lampRange;
 
-// Luz que reciben de los faros cercanos (los lejanos se saltan, así es rápido)
 vec3 lampLight(vec3 N, vec3 worldPos) {
     vec3 sum = vec3(0.0);
     float range2 = u_lampRange * u_lampRange;
