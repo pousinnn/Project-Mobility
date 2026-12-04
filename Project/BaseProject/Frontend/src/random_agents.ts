@@ -55,6 +55,11 @@ function scaleColor(color: number[], k: number): number[] {
 }
 
 // Fraction of each step that the agents use to turn towards the new direction
+const MAX_LAMPS = 64;
+const LAMP_HEIGHT = 1.13;
+const LAMP_RANGE = 2.5; 
+const LAMP_GREEN = [0.15, 1.0, 0.3];
+const LAMP_RED = [1.0, 0.12, 0.08];
 const TURN_FRACTION = 0.4;
 
 // Interpolate between two angles (radians), taking the shortest way around
@@ -117,6 +122,8 @@ class APIConnectionScene extends Scene {
     // Panel with the numbers of the simulation (see setupStats)
     statsPanel: HTMLElement | null = null;
     lastStatsHtml: string = '';
+    lampPositions = new Float32Array(MAX_LAMPS * 3);
+    lampColors = new Float32Array(MAX_LAMPS * 3);
 
     constructor(gl: WebGL2RenderingContext) {
         super(gl, {
@@ -200,6 +207,23 @@ class APIConnectionScene extends Scene {
         return sun;
     }
 
+    lampUniforms() {
+        const n = Math.min(trafficLights.length, MAX_LAMPS);
+        const k = this.settings.lightIntensity;
+        for (let i = 0; i < n; i++) {
+            const light = trafficLights[i];
+            const p = light.posArray;
+            const color = light.meshName === 'light_green' ? LAMP_GREEN : LAMP_RED;
+            this.lampPositions.set([p[0], p[1] - 0.5 + LAMP_HEIGHT, p[2]], i * 3);
+            this.lampColors.set([color[0] * k, color[1] * k, color[2] * k], i * 3);
+        }
+        return {
+            u_numLamps: n,
+            u_lampPositions: this.lampPositions,
+            u_lampColors: this.lampColors,
+            u_lampRange: LAMP_RANGE,
+        };
+    }
     // Create the panel that shows the numbers of the simulation over the canvas
     setupStats(): void {
         const panel = document.createElement('div');
@@ -363,6 +387,7 @@ class APIConnectionScene extends Scene {
             u_ambientLight: scaleColor(sun.ambient, intensity),
             u_diffuseLight: scaleColor(sun.diffuse, intensity),
             u_specularLight: scaleColor(sun.specular, intensity),
+            ...this.lampUniforms(),
         }
         for (const [_name, program] of this.programs) {
             gl.useProgram(program.program);
