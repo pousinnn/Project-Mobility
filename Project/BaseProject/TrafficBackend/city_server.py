@@ -7,7 +7,6 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS, cross_origin
 from traffic_base.agent import *
 from traffic_base.model import CityModel
-#from contest_api import validate_attempt
 
 # Size of the board:
 width = 28
@@ -64,9 +63,36 @@ def initModel():
     # points when it starts and then every few steps.
     cityModel = CityModel()
 
-    # Return a message to saying that the model was created successfully
+    # Return a message to saying that the model was created successfully.
+    # It also tells the current number of steps between new cars, so the
+    # slider of the frontend starts with the right value.
     return jsonify(
-        {"message": f"Parameters recieved, model initiated.\nSize: {width}x{height}"}
+        {
+            "message": f"Parameters recieved, model initiated.\nSize: {width}x{height}",
+            "spawnInterval": cityModel.SPAWN_INTERVAL,
+        }
+    )
+
+
+# This route changes how many steps pass between the arrival of new cars.
+# It expects a POST request with {"interval": <number of steps, 1 or more>}.
+@app.route("/setSpawnInterval", methods=["POST"])
+@cross_origin()
+def setSpawnInterval():
+    if cityModel is None:
+        return jsonify({"message": "The model has not been initialized"}), 400
+    try:
+        interval = int(request.json.get("interval"))
+        if interval < 1:
+            raise ValueError("The interval must be 1 or more")
+    except Exception as e:
+        print(e)
+        return jsonify({"message": "Invalid interval"}), 400
+
+    # Setting it on the model hides the default value of the class
+    cityModel.SPAWN_INTERVAL = interval
+    return jsonify(
+        {"message": f"New cars every {interval} steps.", "spawnInterval": interval}
     )
 
 
@@ -136,17 +162,6 @@ def getObstacles():
         print(e)
         return jsonify({"message": "Error with obstacle positions"}), 500
 
-'''
-# This route sends the current results (cars in the environment, cars that
-# arrived and cars added) to the contest API, to test the connection with it
-@app.route("/validateAttempt", methods=["GET"])
-@cross_origin()
-def validateAttempt():
-    if cityModel is None:
-        return jsonify({"message": "The model has not been initialized"}), 400
-    result = validate_attempt(cityModel)
-    return jsonify(result), (200 if result["ok"] else 502)
-'''
 
 # This route will be used to update the model
 @app.route("/update", methods=["GET"])

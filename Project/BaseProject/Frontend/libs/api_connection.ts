@@ -29,6 +29,14 @@ export let simulationRunning = true;
 // The scene uses it to know how far the agents are between two cells.
 export let lastAgentsUpdate = 0;
 
+// Numbers of the simulation, as reported by the server after each step.
+// inMap is the cars that were added and have not arrived yet.
+export const stats = { step: 0, spawned: 0, arrived: 0, inMap: 0 };
+
+// Steps between the arrival of new cars, as set in the server. It is read when
+// the model is initialized, and the scene uses it as the start of its slider.
+export let spawnInterval = 10;
+
 // Names of the models of a traffic light in green and in red.
 // They are set the first time the traffic lights are requested.
 let lightModels = { green: '', red: '' };
@@ -71,10 +79,34 @@ export async function initAgentsModel() {
             // Parse the response as JSON and log the message
             let result = await response.json();
             console.log(result.message);
+            if (typeof result.spawnInterval === 'number') {
+                spawnInterval = result.spawnInterval;
+            }
         }
 
     } catch (error) {
         // Log any errors that occur during the request
+        console.log(error);
+    }
+}
+
+/*
+ * Changes how many steps pass between the arrival of new cars.
+ * Only the traffic server has this route; the others answer with an error.
+ */
+export async function setSpawnInterval(interval: number) {
+    try {
+        let response = await fetch(agent_server_uri + "setSpawnInterval", {
+            method: 'POST',
+            headers: { 'Content-Type':'application/json' },
+            body: JSON.stringify({ interval: Math.max(1, Math.round(interval)) })
+        });
+
+        if (response.ok) {
+            let result = await response.json();
+            console.log(result.message);
+        }
+    } catch (error) {
         console.log(error);
     }
 }
@@ -336,6 +368,10 @@ export async function update(
             if (result.running === false) {
                 simulationRunning = false;
             }
+            stats.step = result.currentStep ?? stats.step;
+            stats.spawned = result.carsAdded ?? stats.spawned;
+            stats.arrived = result.arrived ?? stats.arrived;
+            stats.inMap = stats.spawned - stats.arrived;
             // Retrieve the updated agent positions
             await getAgents(scene, name);
             // Change the traffic lights that switched color
